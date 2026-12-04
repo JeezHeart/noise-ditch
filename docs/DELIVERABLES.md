@@ -12,7 +12,7 @@ This document tracks all engineering, documentation, verification, and release d
 | **D2** | Streaming Anti-Imaging / Anti-Aliasing Sample-Rate Converter (`8 / 16 / 44.1 / 48 kHz`) | `src/resample.rs` | Complete |
 | **D3** | Windows WASAPI Audio Bridge, Jabra/VB-Cable Auto-Detection, 25 ms Jitter Buffer, Clock-Drift Guard & Hot-Plug Auto-Reconnect Supervisor | `src/audio.rs` | Complete |
 | **D4** | Native Win32 System Tray UI (Programmatic Color Status Icons, Live Preset Menus, Live 3s Calibration, Start-with-Windows Registry Toggle, Single-Instance Mutex) | `src/tray.rs` | Complete |
-| **D5** | Persistent User Configuration (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | `src/settings.rs` | Complete |
+| **D5** | Persistent User Configuration (`%APPDATA%\NoiseDitch\settings.ini`) | `src/settings.rs` | Complete |
 | **D6** | Zero-Dependency CLI Parser, Device Listing, Live Terminal Meter & Offline WAV Benchmark Tool | `src/config.rs`, `src/wav.rs`, `src/main.rs` | Complete |
 | **D7** | Standalone Optimized Windows x64 Release Binary (`noise-ditch.exe`, `1.78 MB`, CPU-only, Zero GPU/Runtime Deps) | `target/release/noise-ditch.exe` | Complete |
 | **D8** | Automated Unit, WAV & COM ABI Test Suite (`cargo test --workspace`) | `noise-ditch` lib (7), bin (8), `noise-ditch-apo` COM & aggregation tests (2) — **All PASS** | Complete |
@@ -22,8 +22,8 @@ This document tracks all engineering, documentation, verification, and release d
 | **D12** | Deliverables & Acceptance Checklist | `docs/DELIVERABLES.md` | Complete |
 | **D13** | GitHub Repository Publishing & Branch Protection (2 PR Approvals Required on `main`) | `JeezHeart/noise-ditch` (`main`) | Complete |
 | **D14** | 1-Click Windows Sound Endpoint Branding Script (`CABLE Input` → `Noise Ditch`, `CABLE Output` → `Noise Ditch Microphone`) | `scripts/setup-sound-names.ps1` | Complete |
-| **D15** | Pure-Rust Windows Capture APO COM DLL (`2.01 MB`, OS-DLL-only imports, Zero-VB-Cable, In-Place Jabra Denoising inside `audiodg.exe`, Panic-Free & Zero-Alloc) | `apo/` → `target/release/noise_ditch_apo.dll` | Complete |
-| **D16** | 1-Click Windows APO Installer & Clean Uninstaller (Intel SST + Standard USB Detection, Automatic `FxProperties` Backup & Restore, Zero Reboot) | `scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1` | Complete |
+| **D15** | Windows Capture APO COM DLL | `apo/` | Experimental |
+| **D16** | APO setup and rollback | `scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1` | Engineering only |
 
 ---
 
@@ -45,17 +45,26 @@ This document tracks all engineering, documentation, verification, and release d
 - **Compiler Output**: `0` warnings, `0` errors on both `debug` (`test`) and `release` profiles (`rustc 1.100.1`, `stable-x86_64-pc-windows-gnu`).
 - **CPU Benchmark (10 s @ 48 kHz)**: Processed in `0.064 s` → **RTF `0.0064` (~0.64% single-core CPU)**.
 - **GPU Usage**: `0%` (CPU-only execution).
-- **Live Hardware Verification**: Verified on Windows 11 x64 (Intel Smart Sound Technology USB offload) with **Jabra EVOLVE 20 MS** — both Mode A (1-click Windows APO attached directly to `Headset Microphone (Jabra EVOLVE 20 MS)` with zero VB-Cable) and Mode B (`noise-ditch.exe` + VB-Cable Pack 46).
+- **Tray hardware verification:** Previous checks used VB-CABLE Pack 46 and a Jabra Evolve 20 MS on Windows 11 x64. The installer and experimental APO still need separate hardware verification.
 - **PE Export/Import Verification**: `noise_ditch_apo.dll` (`2.01 MB`) exports `DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`, `DllUnregisterServer` and imports only built-in Windows OS DLLs (zero external MinGW/VC++ runtime DLLs).
 
 ---
 
 ## 3. Handoff & Deployment Checklist (For BPO Rollout)
-- [x] Source code, `Cargo.lock`, `.gitignore`, and documentation committed to `main` on GitHub.
-- [x] Branch protection enabled on `main` requiring **2 approving Pull Request reviews**.
-- [x] Standalone `open-noise-blocker.exe` built and verified for Windows 10/11 64-bit.
-- [x] Windows APO (`noise_ditch_apo.dll`) + 1-click installer/uninstaller (`scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1`) built and COM-tested (zero VB-Cable, zero reboot, $0 signing cost).
-- [ ] *(IT Rollout)* Deploy `noise_ditch_apo.dll` + `scripts/install-apo.ps1` via GPO/SCCM across pilot BPO floor seats.
+
+The developer laptop builds the installer. IT and a designated agent verify it on a company workstation with Aircall, a Jabra Evolve 20 MS headset, and the permissions the agents will have.
+
+- [ ] **IT:** On a representative Windows x64 workstation without VB-CABLE, install `NoiseDitchSetup.exe` and restart. Open Noise Ditch from Start as the agent and confirm the tray icon turns green. If driver setup is canceled, rerun setup and verify recovery.
+- [ ] **Agent and listener:** Make an internal Aircall test call. Set the Aircall microphone to **CABLE Output** (or **Noise Ditch Microphone**) and the speaker to **Jabra**. Repeat the same phrases with the tray app in bypass and with noise cancellation active. Include normal floor chatter, keyboard noise, and pauses. Confirm reduced background noise, clear speech starts and endings, and no audible dropouts. If the company has an evaluation copy of its current alternative, compare it using the same headset and conditions.
+- [ ] **Agent and IT:** Verify USB reconnect and, if enabled for the rollout, **Start with Windows** after signing back in. During a test call, verify rollback by switching Aircall's microphone back to **Jabra** and confirming raw mic audio works. To remove the app, turn off its startup option, quit the tray app, and uninstall Noise Ditch.
+- [ ] **IT:** On the pilot PC, confirm the new tray logo and **Set Up for Calls** menu. Restart Windows Explorer outside of a call and confirm the icon returns without relaunching Noise Ditch.
+- [ ] **IT:** On a PC with VB-CABLE already installed, confirm setup skips the driver, upgrades keep app settings, and uninstall leaves VB-CABLE available.
+- [ ] **Senior developer and IT:** Record the installer version, Windows version, headset, pass/fail results, and any issues. Confirm the [VB-Audio distribution terms](https://vb-audio.com/Services/licensing.htm) for the rollout. Approve a small agent pilot before expanding deployment.
+- [x] Built the standalone `noise-ditch.exe` for Windows x64.
+- [x] Compiled the initial `NoiseDitchSetup.exe` with the tray app and the official base VB-CABLE Pack 46 ZIP. That build detected both endpoints on a PC with VB-CABLE already installed.
+- [x] Built the updated Windows app with the tray logo, call setup guide, and taskbar icon recovery.
+
+Build a fresh installer from the review branch before piloting the tray changes. The initial 0.3.0 handoff ZIP predates them. Build instructions are in the [README](../README.md#build-the-tray-installer).
 
 ---
 

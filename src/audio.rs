@@ -450,6 +450,25 @@ fn start_bridge_session(
     })
 }
 
+#[cfg(windows)]
+pub fn vb_cable_endpoints() -> Result<(bool, bool), cpal::DevicesError> {
+    let host = cpal::default_host();
+    let matches_endpoint = |device: Device, name: &str, branded: &str| {
+        device.name().is_ok_and(|label| {
+            let label = label.to_ascii_lowercase();
+            label.starts_with(branded)
+                || (label.starts_with(name) && label.contains("vb-audio virtual cable"))
+        })
+    };
+    let capture = host
+        .input_devices()?
+        .any(|device| matches_endpoint(device, "cable output (", "noise ditch microphone ("));
+    let render = host
+        .output_devices()?
+        .any(|device| matches_endpoint(device, "cable input (", "noise ditch ("));
+    Ok((capture, render))
+}
+
 pub fn list_devices() -> Result<(), String> {
     let host = cpal::default_host();
     println!("Audio Host: {:?}\n", host.id());
