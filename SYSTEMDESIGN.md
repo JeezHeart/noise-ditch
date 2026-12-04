@@ -13,7 +13,7 @@ Call-center (BPO) floors create an unusually difficult acoustic environment for 
 | :--- | :--- | :--- |
 | **Single-Core CPU** | < 2% on standard x86_64 CPU | **~0.64%** (RTF `0.0064` @ 48 kHz) |
 | **GPU Requirement** | None (0% GPU) | **None** |
-| **Binary Footprint** | < 5 MB standalone native `.exe` | **1.78 MB** (with native Win32 System Tray UI, zero runtime DLLs) |
+| **Binary Footprint** | < 5 MB standalone native binaries | `noise_ditch_apo.dll` **2.01 MB** / `noise-ditch.exe` **1.78 MB** (OS system DLL imports only) |
 | **DSP Algorithmic Latency** | ≤ 20 ms | **20 ms** (10 ms RNNoise frame + 10 ms gate lookahead) |
 | **Steady-State Heap Allocations** | Zero on audio callbacks & DSP loop | **Zero** after startup |
 | **External Runtime Dependencies** | None on agent PCs (Phase 1 uses VB-Cable) | Single `.exe` + VB-Cable |
@@ -179,7 +179,8 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 - Eliminates VB-Cable completely with **$0 signing/licensing cost** and **zero reboot**.
 - Implemented as a panic-free (`catch_unwind`), zero-allocation Rust `cdylib` COM DLL (`CLSID {7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) implementing `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, and `IAudioSystemEffects2`.
 - Runs in-place inside `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) at **~20 ms algorithmic latency** with no dual-clock drift, loading shared settings from `C:\ProgramData\NoiseDitch\settings.ini` (automatically mirrored by `noise-ditch.exe` when saving tray settings).
-- Deployed via 1-click `scripts/install-apo.ps1` (with automatic `FxProperties` backup to `C:\ProgramData\NoiseDitch\apo-backup.json`) and cleanly reversible via `scripts/uninstall-apo.ps1`.
+- Deployed via 1-click `scripts/install-apo.ps1` (supports standard USB Audio, **Intel Smart Sound Technology USB offload `,26`**, and Bluetooth headsets; writes `PKEY_FX_StreamEffectClsid` + `PKEY_SFX_ProcessingModes_Supported_For_Streaming`, enables `SysFx`, backs up `FxProperties` to `C:\ProgramData\NoiseDitch\apo-backup.json`, and restarts `audiosrv`) and cleanly reversible via `scripts/uninstall-apo.ps1`.
+- Verified via PE inspection (`objdump -p`): exports `DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`, `DllUnregisterServer` and imports **only built-in Windows OS DLLs** (zero MinGW/VC++ runtime dependencies).
 - **Operational Risks & Mitigations**:
   - *Audio engine stability*: Zero heap allocations in `APOProcess` + `catch_unwind` prevents panics from crashing `audiodg.exe`.
   - *USB port changes / major Windows updates*: Re-run `scripts/install-apo.ps1` if a new USB port creates a new endpoint GUID.
@@ -234,6 +235,6 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 ---
 
 ## 10. Repository Governance & Related Docs
-- **Protected Branch (`main`)**: Requires Pull Requests with **2 approving reviews** and dismisses stale approvals on new commits (`cargo test` and `cargo build --release` must pass with 0 warnings before review).
+- **Protected Branch (`main`)**: Requires Pull Requests with **2 approving reviews** and dismisses stale approvals on new commits (`cargo test --workspace` and `cargo build --release --workspace` must pass with 0 warnings before review).
 - **Related Docs**: [README.md](README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md) · [driver/README.md](driver/README.md)
 

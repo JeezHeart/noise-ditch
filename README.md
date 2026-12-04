@@ -24,7 +24,7 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 | **CPU** | Any 64-bit x86_64 dual-core CPU (Intel Celeron / Core i3 / AMD Ryzen 3+) | Intel Core i3 / i5 or AMD Ryzen 3 / 5+ |
 | **GPU** | **None required** (100% CPU-based DSP + neural denoiser) | None required |
 | **RAM** | 32 MB free RAM (app uses ~10–15 MB at runtime) | 64 MB free RAM |
-| **Disk Space** | 5 MB free (`open-noise-blocker.exe` is ~1.78 MB) | 10 MB free |
+| **Disk Space** | 5 MB free (`noise_ditch_apo.dll` is `2.01 MB`; `noise-ditch.exe` is `1.78 MB`) | 10 MB free |
 | **Headset** | **Jabra Evolve 20 MS** (tested) or any USB / 3.5 mm close-talking boom-mic headset | Jabra Evolve 20 MS (USB, boom mic positioned ~2 cm from mouth corner) |
 
 ---
@@ -93,7 +93,9 @@ Use this mode if you prefer a live tray icon with instant hot-toggles and a sepa
 1. Plug in your **Jabra Evolve 20 MS** via USB.
 2. Open **Control Panel → Sound → Recording** → double-click **`Headset Microphone (Jabra EVOLVE 20 MS)`**:
    - **Levels tab**: Set slider to **`0.0 dB`** (center tick mark; avoid `+6.0 dB` boost on noisy floors).
-   - **Advanced tab**: Select the highest sample rate available (**`48000 Hz`** or **`16000 Hz`**) and **uncheck `Enable audio enhancements`**.
+   - **Advanced tab**: Select the highest sample rate available (**`48000 Hz`** or **`16000 Hz`**).
+     - For **Option 1 (Windows APO)**: Keep **`Enable audio enhancements` checked** (`install-apo.ps1` enables this automatically).
+     - For **Option 2 (VB-Cable Bridge)**: Uncheck **`Enable audio enhancements`**.
    - Click **Apply → OK**.
 3. Position the boom mic **~2 cm from the corner of your mouth** so your voice is much louder than neighboring agents.
 
@@ -177,12 +179,13 @@ In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
 ---
 
 ## Deploying on BPO Agent Workstations (Auto-Start)
-- **Single PC**: Right-click the System Tray icon and check **Start with Windows** (writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NoiseDitch` with `--tray`).
-- **IT / Fleet Rollout (GPO / Startup Script)**:
-  1. Install **VB-Cable** (`VBCABLE_Driver_Pack46.zip`) once on the PC and run `scripts\setup-sound-names.ps1`.
-  2. Copy `noise-ditch.exe` (`1.78 MB`) to `C:\Program Files\NoiseDitch\`.
-  3. Add a Windows Startup shortcut or logon task targeting `"C:\Program Files\NoiseDitch\noise-ditch.exe" --tray`.
-  4. Configure the agent's softphone mic to **`Noise Ditch Microphone`**.
+- **Option 1 — Windows APO (Recommended for BPO Fleets, Zero VB-Cable & Zero Reboot)**:
+  1. Copy `target\release\noise_ditch_apo.dll` and `scripts\install-apo.ps1` to the workstation (or deploy via GPO/SCCM).
+  2. Run `.\scripts\install-apo.ps1` once as Administrator (works on both standard USB Audio desktops and Intel SST laptops).
+  3. Agents keep using **`Headset Microphone (Jabra EVOLVE 20 MS)`** directly in Teams/Five9/Genesys/Zoom — no background app or autostart entry needed!
+- **Option 2 — System Tray + VB-Cable**:
+  - **Single PC**: Right-click the System Tray icon and check **Start with Windows** (writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NoiseDitch` with `--tray`).
+  - **IT / Fleet Rollout**: Install VB-Cable (`VBCABLE_Driver_Pack46.zip`), run `scripts\setup-sound-names.ps1`, copy `noise-ditch.exe` (`1.78 MB`) to `C:\Program Files\NoiseDitch\`, and configure a logon task for `noise-ditch.exe --tray`.
 
 ---
 
@@ -222,8 +225,8 @@ Branch protection is enabled on `main` (`https://github.com/JeezHeart/noise-ditc
 1. Branch off `main` (e.g., `git checkout -b feat/your-feature`). Direct pushes, force-pushes, and branch deletions on `main` are disabled for collaborators.
 2. Make targeted changes and verify locally with zero warnings:
    ```powershell
-   cargo test
-   cargo build --release
+   cargo test --workspace
+   cargo build --release --workspace
    ```
 3. Update relevant documentation (`README.md`, `PRD.md`, `SYSTEMDESIGN.md`, `DELIVERABLES.md`) if behavior, architecture, or CLI flags change.
 4. Open a Pull Request targeting `main`. **2 approving reviews are required** before merge, and stale approvals are automatically dismissed when new commits are pushed.
