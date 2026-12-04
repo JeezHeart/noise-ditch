@@ -119,7 +119,7 @@ DSP OPTIONS (BPO Defaults):
     );
 }
 
-pub fn parse_args() -> Result<Command, String> {
+pub fn parse_args(launched_from_explorer: bool) -> Result<Command, String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
 
@@ -247,7 +247,7 @@ pub fn parse_args() -> Result<Command, String> {
             Err("Both --wav-in and --wav-out must be provided together.".to_string())
         }
         (None, None) => {
-            if force_tray || (no_args && !force_cli && crate::tray::launched_from_explorer()) {
+            if force_tray || (no_args && !force_cli && launched_from_explorer) {
                 Ok(Command::RunTray {
                     input,
                     output,

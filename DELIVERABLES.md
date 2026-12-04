@@ -22,7 +22,9 @@ This document tracks all engineering, documentation, verification, and release d
 | **D12** | Deliverables & Acceptance Checklist | `DELIVERABLES.md` | Complete |
 | **D13** | GitHub Repository Publishing & Branch Protection (2 PR Approvals Required on `main`) | `JeezHeart/noise-ditch` (`main`) | Complete |
 | **D14** | 1-Click Windows Sound Endpoint Branding Script (`CABLE Input` → `Noise Ditch`, `CABLE Output` → `Noise Ditch Microphone`) | `scripts/setup-sound-names.ps1` | Complete |
-| **D15** | Phase 3 Custom Windows SysVAD Virtual Audio Driver Scaffold (`NoiseDitchVAD.inf`, shared IOCTL protocol & WDK/WHQL guide) | `driver/` | Scaffolded |
+| **D15** | Pure-Rust Windows Capture APO COM DLL (Zero-VB-Cable, In-Place Jabra Denoising inside `audiodg.exe`, Panic-Free & Zero-Alloc) | `apo/` → `target/release/noise_ditch_apo.dll` | Complete |
+| **D16** | 1-Click Windows APO Installer & Clean Uninstaller (Automatic `FxProperties` Backup & Restore, Zero Reboot) | `scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1` | Complete |
+| **D17** | Phase 3B Custom Windows SysVAD Virtual Audio Driver Scaffold (`NoiseDitchVAD.inf`, shared IOCTL protocol & WDK/WHQL guide) | `driver/` | Scaffolded |
 
 ---
 
@@ -37,6 +39,7 @@ This document tracks all engineering, documentation, verification, and release d
 - `resample::tests::downsample_48k_to_44k1_preserves_rate` — **PASS**
 - `wav::tests::wav_roundtrip_16khz_to_48khz` — **PASS**
 - `settings::tests::settings_roundtrip_preserves_values` — **PASS**
+- `noise_ditch_apo::tests::com_factory_query_interfaces_and_process_48khz_and_8khz` — **PASS** (full COM `DllGetClassObject` → `IClassFactory` → `IAudioProcessingObject` → `LockForProcess` → `APOProcess` @ 48 kHz & 8 kHz → `UnlockForProcess` → `DllCanUnloadNow`)
 
 ### Performance & Hardware Verification
 - **Compiler Output**: `0` warnings, `0` errors on both `debug` (`test`) and `release` profiles (`rustc 1.100.1`, `stable-x86_64-pc-windows-gnu`).
@@ -50,8 +53,8 @@ This document tracks all engineering, documentation, verification, and release d
 - [x] Source code, `Cargo.lock`, `.gitignore`, and documentation committed to `main` on GitHub.
 - [x] Branch protection enabled on `main` requiring **2 approving Pull Request reviews**.
 - [x] Standalone `open-noise-blocker.exe` built and verified for Windows 10/11 64-bit.
-- [ ] *(IT Rollout)* Package `VBCABLE_Setup_x64.exe` + `open-noise-blocker.exe` into MSI/GPO script for pilot BPO floor seats.
-- [ ] *(Phase 3 Future)* Evaluate **Windows APO** or WHQL-signed **SysVAD** virtual microphone driver to eliminate VB-Cable installation.
+- [x] Windows APO (`noise_ditch_apo.dll`) + 1-click installer/uninstaller (`scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1`) built and COM-tested (zero VB-Cable, zero reboot, $0 signing cost).
+- [ ] *(IT Rollout)* Deploy `noise_ditch_apo.dll` + `scripts/install-apo.ps1` via GPO/SCCM across pilot BPO floor seats.
 
 ---
 

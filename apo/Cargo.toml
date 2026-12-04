@@ -1,0 +1,21 @@
+[package]
+name = "noise-ditch-apo"
+version = "0.3.0"
+edition = "2021"
+description = "Windows Audio Processing Object (APO) DLL for Noise Ditch — zero-VB-Cable in-place mic denoising"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "noise_ditch_apo"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+noise-ditch = { path = ".." }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }

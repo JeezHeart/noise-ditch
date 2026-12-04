@@ -11,7 +11,7 @@ use std::process;
 use config::Command;
 
 fn main() {
-    let cmd = match config::parse_args() {
+    let cmd = match config::parse_args(tray::launched_from_explorer()) {
         Ok(c) => c,
         Err(err) => {
             eprintln!("Error: {err}");

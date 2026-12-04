@@ -715,13 +715,21 @@ dependencies = [
 
 [[package]]
 name = "noise-ditch"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "ctrlc",
  "hound",
  "nnnoiseless",
  "ringbuf",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "noise-ditch-apo"
+version = "0.3.0"
+dependencies = [
+ "noise-ditch",
  "windows-sys 0.61.2",
 ]
 

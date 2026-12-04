@@ -12,10 +12,11 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 | Component | Requirement |
 | :--- | :--- |
 | **OS** | Windows 10 (64-bit, 1903+) or Windows 11 (64-bit) |
-| **Audio Subsystem** | Windows WASAPI (built into Windows 10/11) |
-| **Virtual Mic Driver (Phase 1)** | [VB-Cable](https://vb-audio.com/Cable/) (`VBCABLE_Driver_Pack46.zip` recommended for Windows 10/11) |
-| **Runtime Dependencies (Agent PCs)** | **None** — copy the single `noise-ditch.exe` binary; no Rust, .NET, Python, or VC++ redistributable needed |
-| **Privileges** | Administrator rights required **once** to install VB-Cable (and optionally run `scripts/setup-sound-names.ps1`); normal standard-user rights to run `noise-ditch.exe` |
+| **Audio Subsystem** | Windows WASAPI / Windows Audio Engine (`audiodg.exe`) |
+| **Mode A — Windows APO (Recommended, Zero VB-Cable)** | **None** — `scripts/install-apo.ps1` attaches `noise_ditch_apo.dll` directly onto the Jabra mic (`$0`, no reboot, no virtual cable!) |
+| **Mode B — System Tray + Virtual Cable (Optional)** | [VB-Cable](https://vb-audio.com/Cable/) (`VBCABLE_Driver_Pack46.zip`) if you prefer a separate virtual mic device |
+| **Runtime Dependencies (Agent PCs)** | **None** — standalone native Rust binary/DLL; no Rust, .NET, Python, or VC++ redistributable needed |
+| **Privileges** | Administrator rights required **once** to run `scripts/install-apo.ps1` (or install VB-Cable); standard user rights afterward |
 
 ### Hardware Requirements
 | Resource | Minimum (BPO Thin/Office PC) | Recommended |
@@ -48,7 +49,35 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 
 ## How to Run (Step-by-Step)
 
-### 1. One-Time Virtual Cable Setup & Sound Settings Branding
+### Option 1 (Recommended — Zero VB-Cable, 1-Click Windows APO Install)
+Attaches **`noise_ditch_apo.dll`** directly onto your **Jabra Evolve 20 MS** microphone inside Windows Audio Engine (`audiodg.exe`) — **no VB-Cable download, no reboot, $0 licensing, and agents never have to switch mics in Teams/Five9/Genesys**.
+
+1. Plug in your **Jabra Evolve 20 MS** headset.
+2. Open PowerShell **as Administrator** in the project folder and run:
+   ```powershell
+   .\scripts\install-apo.ps1
+   ```
+   This automatically:
+   - Installs `noise_ditch_apo.dll` to `C:\Program Files\NoiseDitch\` with `LOCAL SERVICE` permissions
+   - Creates shared config `C:\ProgramData\NoiseDitch\settings.ini`
+   - Registers the COM APO (`{7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) via `regsvr32`
+   - Backs up existing endpoint `FxProperties` and attaches Noise Ditch onto the Jabra mic
+   - Restarts Windows Audio (`audiosrv`) so denoising is active immediately with **zero reboot**
+3. Keep using **`Headset Microphone (Jabra EVOLVE 20 MS)`** directly in Teams / Genesys / Five9 / Avaya / Zoom!
+4. To tune settings (`suppression_strength`, `gate_open_db`, `gate_floor_db`, `bypass`), edit `C:\ProgramData\NoiseDitch\settings.ini` (takes effect on the next call/stream lock).
+5. To uninstall and restore original audio settings cleanly anytime:
+   ```powershell
+   .\scripts\uninstall-apo.ps1
+   ```
+
+*(If you ever plug the Jabra into a different USB port or after a major Windows feature update, simply re-run `.\scripts\install-apo.ps1`.)*
+
+---
+
+### Option 2 (Alternative — System Tray App + VB-Cable Virtual Mic)
+Use this mode if you prefer a live tray icon with instant hot-toggles and a separate **`Noise Ditch Microphone`** virtual device.
+
+#### 1. One-Time Virtual Cable Setup & Sound Settings Branding
 1. Download **`VBCABLE_Driver_Pack46.zip`** from [vb-audio.com/Cable](https://vb-audio.com/Cable/).
 2. Extract the entire ZIP archive to a folder.
 3. Right-click **`VBCABLE_Setup_x64.exe`** → **Run as administrator** → click **Install Driver**.
@@ -167,12 +196,14 @@ winget install -e --id Rustlang.Rustup
 winget install -e --id BrechtSanders.WinLibs.POSIX.MSVCRT
 rustup default stable-x86_64-pc-windows-gnu
 
-# Open a new PowerShell window, then test and build:
-cargo test
-cargo build --release
+# Open a new PowerShell window, then test and build both the tray app and Windows APO DLL:
+cargo test --workspace
+cargo build --release --workspace
 ```
 
-Output binary: `target\release\noise-ditch.exe`.
+Output binaries:
+- `target\release\noise_ditch_apo.dll` — Windows Audio Processing Object (zero-VB-Cable mode)
+- `target\release\noise-ditch.exe` — Standalone System Tray & CLI app
 
 ---
 
@@ -206,4 +237,5 @@ Branch protection is enabled on `main` (`https://github.com/JeezHeart/noise-ditc
 ## Roadmap
 - **Phase 1 (Complete)**: Pure-Rust WASAPI bridge + RNNoise + BPO Near-Field Gate + WAV benchmark & auto-calibration.
 - **Phase 2 (Complete)**: Native Win32 System Tray UI (`noise-ditch.exe`), lock-free live DSP toggles, USB headset hot-plug auto-reconnect, persistent `settings.ini`, single-instance guard, "Start with Windows" toggle, and 1-click `Noise Ditch` Windows Sound branding script (`scripts/setup-sound-names.ps1`).
-- **Phase 3 (Scaffolded in `driver/`)**: Custom WHQL-signed **SysVAD Virtual Microphone Driver** (`NoiseDitchVAD.sys` + `NoiseDitchVAD.inf`) to completely replace VB-Cable.
+- **Phase 3A (Complete — Recommended $0 BPO Path)**: Pure-Rust **Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)** + 1-click `scripts/install-apo.ps1` / `scripts/uninstall-apo.ps1` (zero VB-Cable, zero reboot, zero signing cost).
+- **Phase 3B (Optional Scaffold in `driver/`)**: Custom WHQL-signed **SysVAD Virtual Microphone Driver** (`NoiseDitchVAD.sys`) for organizations that want a dedicated kernel virtual mic device and have an EV Code Signing certificate.

@@ -35,8 +35,20 @@ pub fn settings_path() -> PathBuf {
     config_dir().join("settings.ini")
 }
 
+pub fn program_data_settings_path() -> PathBuf {
+    if let Ok(pd) = std::env::var("ProgramData") {
+        PathBuf::from(pd).join("NoiseDitch").join("settings.ini")
+    } else {
+        PathBuf::from("C:\\ProgramData\\NoiseDitch\\settings.ini")
+    }
+}
+
 pub fn load_settings() -> SavedSettings {
     if let Ok(s) = load_from_path(&settings_path()) {
+        return s;
+    }
+    // Check shared machine-wide APO config (used by audiodg.exe / LOCAL SERVICE)
+    if let Ok(s) = load_from_path(&program_data_settings_path()) {
         return s;
     }
     // Seamless fallback migration from v0.1 OpenNoiseBlocker folder if present
@@ -51,11 +63,30 @@ pub fn load_settings() -> SavedSettings {
     SavedSettings::default()
 }
 
+#[allow(dead_code)]
+pub fn load_apo_settings() -> SavedSettings {
+    // audiodg.exe runs as NT AUTHORITY\LOCAL SERVICE, so read ProgramData first.
+    if let Ok(s) = load_from_path(&program_data_settings_path()) {
+        return s;
+    }
+    SavedSettings::default()
+}
+
 pub fn save_settings(settings: &SavedSettings) -> Result<(), String> {
     let dir = config_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create config dir '{}': {e}", dir.display()))?;
-    save_to_path(&settings_path(), settings)
+    save_to_path(&settings_path(), settings)?;
+
+    // Also mirror settings into C:\ProgramData\NoiseDitch\settings.ini if writable
+    // so the Windows APO running inside audiodg.exe picks up tray changes automatically.
+    let pd_path = program_data_settings_path();
+    if let Some(parent) = pd_path.parent() {
+        if fs::create_dir_all(parent).is_ok() {
+            let _ = save_to_path(&pd_path, settings);
+        }
+    }
+    Ok(())
 }
 
 pub fn load_from_path(path: &Path) -> Result<SavedSettings, String> {

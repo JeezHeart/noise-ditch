@@ -24,11 +24,10 @@ BPO operations face three recurring audio pain points:
 
 ## 4. Functional Requirements
 
-### FR-1: Real-Time Audio Capture & Virtual Mic Routing
-- Capture microphone audio via **Windows WASAPI** with automatic detection of **Jabra** headsets (and manual `--input` override).
-- Route cleaned audio to a virtual microphone sink (auto-detecting **VB-Cable `CABLE Input`** in Phase 1–2, with `--output` override) so any VoIP softphone can select **`CABLE Output`**.
-- **Feedback safety**: Never silently fall back to physical speakers if no virtual cable is present.
-- Automatically negotiate highest supported input sample rate and resample cleanly (`8 / 16 / 44.1 / 48 kHz` → `48 kHz` internal DSP → output rate).
+### FR-1: Real-Time Audio Capture & Zero-VB-Cable Windows APO Routing
+- **Primary Mode (Windows APO — Phase 3A)**: Attach `noise_ditch_apo.dll` directly onto the **Jabra Evolve 20 MS** capture endpoint via `scripts/install-apo.ps1` (Equalizer APO style) for 1-click installation, zero VB-Cable dependency, zero reboot, and $0 signing/licensing cost.
+- **Alternative Mode (WASAPI + Virtual Cable — Phase 1–2)**: Capture microphone audio via **Windows WASAPI** with automatic detection of **Jabra** headsets and route cleaned audio to a virtual microphone sink (`Noise Ditch` / `CABLE Input`), never falling back to physical speakers.
+- Automatically handle and resample `8 / 16 / 44.1 / 48 kHz` → `48 kHz` internal DSP → output rate cleanly in both modes.
 
 ### FR-2: BPO-Tuned Noise Cancellation Pipeline
 - **High-Pass Filter (`85 Hz`)**: Remove AC hum, desk bumps, and boom-mic breath plosives.
@@ -75,8 +74,8 @@ BPO operations face three recurring audio pain points:
 
 ---
 
-## 6. Out of Scope (Current Release — Planned for Phase 3)
-- Custom kernel-mode **SysVAD** virtual microphone driver (requires EV Code Signing + Microsoft WHQL attestation) or native **Windows APO** COM DLL directly on the Jabra endpoint.
+## 6. Out of Scope (Current Release — Future Roadmap)
+- Custom kernel-mode **SysVAD** virtual microphone driver (`driver/` scaffolded; production rollout requires EV Code Signing + Microsoft WHQL attestation).
 - Incoming call (far-end speaker) denoising.
 - Multi-speaker voice enrollment / target speaker extraction (neural speaker diarization).
 - macOS / Linux tray implementations.

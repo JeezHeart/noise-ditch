@@ -1,6 +1,9 @@
+[workspace]
+members = [".", "apo"]
+
 [package]
 name = "noise-ditch"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Noise Ditch — Lightweight, CPU-only open-source noise cancellation for BPO headsets"
 license = "MIT OR Apache-2.0"

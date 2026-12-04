@@ -67,6 +67,12 @@ flowchart LR
 | `src/settings.rs` | Zero-dependency INI persistence (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | Main / Tray UI thread |
 | `src/tray.rs` | Native Win32 System Tray (`Shell_NotifyIconW`, GDI programmatic status icons, context menu, `HKCU\...\Run` autostart, `Local\` single-instance mutex) | Win32 UI message loop thread |
 | `src/wav.rs` | Offline WAV reader/writer (`hound`) + Real-Time Factor (RTF) CPU benchmark | Main thread |
+| `src/lib.rs` | Shared library crate exporting `config`, `dsp`, `resample`, and `settings` for both `noise-ditch.exe` and `noise_ditch_apo.dll` | Shared library |
+| `apo/src/lib.rs` | Pure-Rust COM Windows Capture APO (`DllMain`, `DllGetClassObject`, `DllRegisterServer`, `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, `IAudioSystemEffects2`) | `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) |
+| `apo/src/com_types.rs` | Exact Win32 `audioenginebaseapo.h` / `audiomediatype.h` COM vtables, GUIDs, and IEEE float format validation | `noise_ditch_apo.dll` |
+| `apo/src/registry.rs` | Self-registration (`regsvr32`) for `HKCR\CLSID` and `HKLM\...\AudioProcessingObjects` | Installer / `regsvr32` |
+| `scripts/install-apo.ps1` | 1-click APO installer (copies DLL, grants `LOCAL SERVICE` RX, registers COM, backs up & patches Jabra `FxProperties`, restarts `audiosrv`) | Admin PowerShell |
+| `scripts/uninstall-apo.ps1` | Clean APO uninstaller (restores `FxProperties` backup, unregisters DLL, restarts `audiosrv`) | Admin PowerShell |
 
 ---
 
@@ -169,15 +175,18 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 - Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
 - Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
 
-### Phase 3 (Scaffolded in `driver/`) — Eliminating the VB-Cable Dependency
-Two clean enterprise paths exist once DSP quality is validated across the BPO floor:
+### Phase 3A (Implemented) — Pure-Rust Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)
+- Eliminates VB-Cable completely with **$0 signing/licensing cost** and **zero reboot**.
+- Implemented as a panic-free (`catch_unwind`), zero-allocation Rust `cdylib` COM DLL (`CLSID {7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) implementing `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, and `IAudioSystemEffects2`.
+- Runs in-place inside `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) at **~20 ms algorithmic latency** with no dual-clock drift, loading shared settings from `C:\ProgramData\NoiseDitch\settings.ini` (automatically mirrored by `noise-ditch.exe` when saving tray settings).
+- Deployed via 1-click `scripts/install-apo.ps1` (with automatic `FxProperties` backup to `C:\ProgramData\NoiseDitch\apo-backup.json`) and cleanly reversible via `scripts/uninstall-apo.ps1`.
+- **Operational Risks & Mitigations**:
+  - *Audio engine stability*: Zero heap allocations in `APOProcess` + `catch_unwind` prevents panics from crashing `audiodg.exe`.
+  - *USB port changes / major Windows updates*: Re-run `scripts/install-apo.ps1` if a new USB port creates a new endpoint GUID.
+  - *Enterprise AppLocker / WDAC*: Whitelist `C:\Program Files\NoiseDitch\noise_ditch_apo.dll` via GPO or sign with an internal corporate cert.
 
-1. **Option A: Windows Audio Processing Object (APO) — *Lowest Deployment Friction***
-   - Implement a native C++/Rust COM `IAudioProcessingObject` DLL registered directly on the **Jabra Evolve 20 MS** capture endpoint.
-   - **Pros**: No virtual mic needed (softphones keep using `"Jabra Evolve 20 MS"` transparently), lower latency (~20–30 ms), and **no kernel-mode EV/WHQL driver signing cost**.
-2. **Option B: Custom SysVAD Virtual Microphone Driver — *True Krisp Experience***
-   - Fork Microsoft's open-source WDK **SysVAD** virtual audio sample to expose `"OpenNoiseBlocker Mic"`, fed by the user-mode DSP service over a shared-memory ring buffer / IOCTL interface.
-   - **Trade-off**: Requires an **EV Code Signing Certificate + Microsoft WHQL attestation signing** to deploy silently on locked-down corporate Windows 10/11 PCs.
+### Phase 3B (Optional Scaffold in `driver/`) — Custom SysVAD Virtual Microphone Driver
+- Fork Microsoft's open-source WDK **SysVAD** virtual audio sample (`driver/NoiseDitchVAD.inf` + `driver/include/shared_protocol.h`) to expose `"Noise Ditch Microphone"` as its own device if an EV Code Signing cert + WHQL attestation is budgeted (~$300–$500/yr).
 
 ---
 
