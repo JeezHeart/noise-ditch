@@ -52,8 +52,8 @@ pub unsafe fn register_apo_server(hmodule: HMODULE) -> HRESULT {
 
     let ok = set_sz(HKEY_LOCAL_MACHINE, &apo_key, "FriendlyName", "Noise Ditch Capture APO")
         && set_sz(HKEY_LOCAL_MACHINE, &apo_key, "Copyright", "Noise Ditch Open Source (MIT/Apache-2.0)")
-        && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MajorVersion", 0)
-        && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MinorVersion", 3)
+        && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MajorVersion", 1)
+        && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MinorVersion", 0)
         && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "Flags", flags)
         && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MinInputConnections", 1)
         && set_dword(HKEY_LOCAL_MACHINE, &apo_key, "MaxInputConnections", 1)

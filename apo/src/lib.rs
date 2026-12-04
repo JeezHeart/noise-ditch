@@ -224,32 +224,50 @@ impl ApoCore {
     }
 }
 
-/// Multi-interface COM object implementing all required Windows Capture APO interfaces.
+#[allow(non_snake_case)]
+#[repr(C)]
+struct IUnknownVtbl {
+    QueryInterface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    AddRef: unsafe extern "system" fn(*mut c_void) -> u32,
+    Release: unsafe extern "system" fn(*mut c_void) -> u32,
+}
+
+/// Multi-interface COM object implementing all required Windows Capture APO interfaces
+/// with full COM Aggregation support (required by Windows `audiodg.exe`).
 #[repr(C)]
 struct NoiseDitchApoCom {
+    vtable_nd_unk: *const IUnknownVtbl, // Non-delegating IUnknown (returned to outer aggregator)
     vtable_apo: *const IAudioProcessingObjectVtbl,
     vtable_cfg: *const IAudioProcessingObjectConfigurationVtbl,
     vtable_rt: *const IAudioProcessingObjectRTVtbl,
     vtable_fx: *const IAudioSystemEffects2Vtbl,
+    outer_unk: *mut c_void, // Non-owning pointer to outer aggregator's IUnknown (null if standalone)
     ref_count: AtomicU32,
     inner: UnsafeCell<ApoCore>,
 }
 
 impl NoiseDitchApoCom {
-    fn new_boxed() -> *mut Self {
+    fn new_boxed(outer_unk: *mut c_void) -> *mut Self {
         LIVE_OBJECTS.fetch_add(1, Ordering::Relaxed);
         Box::into_raw(Box::new(Self {
+            vtable_nd_unk: &ND_UNK_VTBL,
             vtable_apo: &APO_VTBL,
             vtable_cfg: &CFG_VTBL,
             vtable_rt: &RT_VTBL,
             vtable_fx: &FX_VTBL,
+            outer_unk,
             ref_count: AtomicU32::new(1),
             inner: UnsafeCell::new(ApoCore::new()),
         }))
     }
 
-    unsafe fn from_apo(this: *mut c_void) -> *mut Self {
+    unsafe fn from_nd_unk(this: *mut c_void) -> *mut Self {
         this as *mut Self
+    }
+
+    unsafe fn from_apo(this: *mut c_void) -> *mut Self {
+        this.byte_sub(offset_of!(Self, vtable_apo)) as *mut Self
     }
 
     unsafe fn from_cfg(this: *mut c_void) -> *mut Self {
@@ -264,7 +282,12 @@ impl NoiseDitchApoCom {
         this.byte_sub(offset_of!(Self, vtable_fx)) as *mut Self
     }
 
-    unsafe fn query_interface(obj: *mut Self, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    /// Non-delegating QueryInterface: always resolves inner interfaces and increments inner refcount.
+    unsafe fn nd_query_interface(
+        obj: *mut Self,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> HRESULT {
         if ppv.is_null() {
             return E_POINTER;
         }
@@ -273,7 +296,9 @@ impl NoiseDitchApoCom {
             return E_INVALIDARG;
         }
         let iid = *riid;
-        let ptr = if iid == IID_IUNKNOWN || iid == IID_IAUDIO_PROCESSING_OBJECT {
+        let ptr = if iid == IID_IUNKNOWN {
+            core::ptr::addr_of_mut!((*obj).vtable_nd_unk) as *mut c_void
+        } else if iid == IID_IAUDIO_PROCESSING_OBJECT {
             core::ptr::addr_of_mut!((*obj).vtable_apo) as *mut c_void
         } else if iid == IID_IAUDIO_PROCESSING_OBJECT_CONFIGURATION {
             core::ptr::addr_of_mut!((*obj).vtable_cfg) as *mut c_void
@@ -285,16 +310,16 @@ impl NoiseDitchApoCom {
             return E_NOINTERFACE;
         };
 
-        Self::add_ref(obj);
+        Self::nd_add_ref(obj);
         *ppv = ptr;
         S_OK
     }
 
-    unsafe fn add_ref(obj: *mut Self) -> u32 {
+    unsafe fn nd_add_ref(obj: *mut Self) -> u32 {
         (*obj).ref_count.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    unsafe fn release(obj: *mut Self) -> u32 {
+    unsafe fn nd_release(obj: *mut Self) -> u32 {
         let prev = (*obj).ref_count.fetch_sub(1, Ordering::Release);
         if prev == 1 {
             core::sync::atomic::fence(Ordering::Acquire);
@@ -305,7 +330,60 @@ impl NoiseDitchApoCom {
             prev - 1
         }
     }
+
+    /// Delegating IUnknown methods used by APO/Config/RT/FX interfaces.
+    unsafe fn query_interface(obj: *mut Self, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+        let outer = (*obj).outer_unk;
+        if !outer.is_null() {
+            let vtbl = *(outer as *const *const IUnknownVtbl);
+            ((*vtbl).QueryInterface)(outer, riid, ppv)
+        } else {
+            Self::nd_query_interface(obj, riid, ppv)
+        }
+    }
+
+    unsafe fn add_ref(obj: *mut Self) -> u32 {
+        let outer = (*obj).outer_unk;
+        if !outer.is_null() {
+            let vtbl = *(outer as *const *const IUnknownVtbl);
+            ((*vtbl).AddRef)(outer)
+        } else {
+            Self::nd_add_ref(obj)
+        }
+    }
+
+    unsafe fn release(obj: *mut Self) -> u32 {
+        let outer = (*obj).outer_unk;
+        if !outer.is_null() {
+            let vtbl = *(outer as *const *const IUnknownVtbl);
+            ((*vtbl).Release)(outer)
+        } else {
+            Self::nd_release(obj)
+        }
+    }
 }
+
+// --- Non-delegating IUnknown thunks (for COM aggregation outer object) ---
+
+unsafe extern "system" fn nd_qi(
+    this: *mut c_void,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
+    NoiseDitchApoCom::nd_query_interface(NoiseDitchApoCom::from_nd_unk(this), riid, ppv)
+}
+unsafe extern "system" fn nd_addref(this: *mut c_void) -> u32 {
+    NoiseDitchApoCom::nd_add_ref(NoiseDitchApoCom::from_nd_unk(this))
+}
+unsafe extern "system" fn nd_release(this: *mut c_void) -> u32 {
+    NoiseDitchApoCom::nd_release(NoiseDitchApoCom::from_nd_unk(this))
+}
+
+static ND_UNK_VTBL: IUnknownVtbl = IUnknownVtbl {
+    QueryInterface: nd_qi,
+    AddRef: nd_addref,
+    Release: nd_release,
+};
 
 // --- IUnknown thunks for each embedded interface pointer ---
 
@@ -391,8 +469,8 @@ unsafe extern "system" fn apo_get_reg_props(
     props.Flags = APO_FLAG_INPLACE | APO_FLAG_DEFAULT;
     write_utf16_fixed(&mut props.szFriendlyName, "Noise Ditch Capture APO");
     write_utf16_fixed(&mut props.szCopyrightInfo, "Noise Ditch Open Source (MIT/Apache-2.0)");
-    props.u32MajorVersion = 0;
-    props.u32MinorVersion = 3;
+    props.u32MajorVersion = 1;
+    props.u32MinorVersion = 0;
     props.u32MinInputConnections = 1;
     props.u32MaxInputConnections = 1;
     props.u32MinOutputConnections = 1;
@@ -678,15 +756,17 @@ unsafe extern "system" fn cf_create_instance(
         return E_POINTER;
     }
     *ppv = null_mut();
-    if !p_unk_outer.is_null() {
-        return CLASS_E_NOAGGREGATION;
-    }
     if riid.is_null() {
         return E_INVALIDARG;
     }
-    let obj = NoiseDitchApoCom::new_boxed();
-    let hr = NoiseDitchApoCom::query_interface(obj, riid, ppv);
-    NoiseDitchApoCom::release(obj);
+    // COM aggregation rule: when aggregated (p_unk_outer != null), caller MUST request IID_IUnknown
+    // and receives the inner non-delegating IUnknown.
+    if !p_unk_outer.is_null() && *riid != IID_IUNKNOWN {
+        return CLASS_E_NOAGGREGATION;
+    }
+    let obj = NoiseDitchApoCom::new_boxed(p_unk_outer);
+    let hr = NoiseDitchApoCom::nd_query_interface(obj, riid, ppv);
+    NoiseDitchApoCom::nd_release(obj);
     hr
 }
 
@@ -963,6 +1043,97 @@ mod tests {
             ((*cfg_vtbl).Release)(cfg_ptr);
             assert_eq!(((*apo_vtbl).Release)(apo_ptr), 0);
             assert_eq!(DllCanUnloadNow(), S_OK);
+        }
+    }
+
+    #[test]
+    fn com_aggregation_supports_audiodg_outer_unknown() {
+        #[repr(C)]
+        struct MockOuter {
+            vtbl: *const IUnknownVtbl,
+            delegated_addrefs: AtomicU32,
+        }
+        unsafe extern "system" fn outer_qi(
+            _this: *mut c_void,
+            _riid: *const GUID,
+            _ppv: *mut *mut c_void,
+        ) -> HRESULT {
+            E_NOINTERFACE
+        }
+        unsafe extern "system" fn outer_addref(this: *mut c_void) -> u32 {
+            (*(this as *mut MockOuter))
+                .delegated_addrefs
+                .fetch_add(1, Ordering::Relaxed)
+                + 1
+        }
+        unsafe extern "system" fn outer_release(this: *mut c_void) -> u32 {
+            (*(this as *mut MockOuter))
+                .delegated_addrefs
+                .fetch_sub(1, Ordering::Relaxed)
+                .saturating_sub(1)
+        }
+        static OUTER_VTBL: IUnknownVtbl = IUnknownVtbl {
+            QueryInterface: outer_qi,
+            AddRef: outer_addref,
+            Release: outer_release,
+        };
+
+        unsafe {
+            let mut outer = MockOuter {
+                vtbl: &OUTER_VTBL,
+                delegated_addrefs: AtomicU32::new(1),
+            };
+            let mut cf_ptr: *mut c_void = null_mut();
+            assert_eq!(
+                DllGetClassObject(&CLSID_NOISE_DITCH_APO, &IID_ICLASS_FACTORY, &mut cf_ptr),
+                S_OK
+            );
+            let cf_vtbl = *(cf_ptr as *const *const IClassFactoryVtbl);
+
+            // Aggregated creation with non-IUnknown must fail with CLASS_E_NOAGGREGATION
+            let mut bad_ptr: *mut c_void = null_mut();
+            assert_eq!(
+                ((*cf_vtbl).CreateInstance)(
+                    cf_ptr,
+                    &mut outer as *mut MockOuter as *mut c_void,
+                    &IID_IAUDIO_PROCESSING_OBJECT,
+                    &mut bad_ptr
+                ),
+                CLASS_E_NOAGGREGATION
+            );
+
+            // Aggregated creation with IID_IUnknown returns inner non-delegating IUnknown
+            let mut inner_unk: *mut c_void = null_mut();
+            assert_eq!(
+                ((*cf_vtbl).CreateInstance)(
+                    cf_ptr,
+                    &mut outer as *mut MockOuter as *mut c_void,
+                    &IID_IUNKNOWN,
+                    &mut inner_unk
+                ),
+                S_OK
+            );
+            assert!(!inner_unk.is_null());
+
+            // Outer queries IAudioProcessingObject via inner non-delegating IUnknown
+            let nd_vtbl = *(inner_unk as *const *const IUnknownVtbl);
+            let mut apo_ptr: *mut c_void = null_mut();
+            assert_eq!(
+                ((*nd_vtbl).QueryInterface)(inner_unk, &IID_IAUDIO_PROCESSING_OBJECT, &mut apo_ptr),
+                S_OK
+            );
+            assert!(!apo_ptr.is_null());
+
+            // Calling AddRef on apo_ptr must delegate to outer!
+            let apo_vtbl = *(apo_ptr as *const *const IAudioProcessingObjectVtbl);
+            ((*apo_vtbl).AddRef)(apo_ptr);
+            assert_eq!(outer.delegated_addrefs.load(Ordering::Relaxed), 2);
+            ((*apo_vtbl).Release)(apo_ptr);
+            assert_eq!(outer.delegated_addrefs.load(Ordering::Relaxed), 1);
+
+            // Outer releases the inner references cleanly
+            ((*nd_vtbl).Release)(inner_unk);
+            assert_eq!(((*nd_vtbl).Release)(inner_unk), 0);
         }
     }
 

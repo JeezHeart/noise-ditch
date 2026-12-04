@@ -15,16 +15,15 @@ This document tracks all engineering, documentation, verification, and release d
 | **D5** | Persistent User Configuration (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | `src/settings.rs` | Complete |
 | **D6** | Zero-Dependency CLI Parser, Device Listing, Live Terminal Meter & Offline WAV Benchmark Tool | `src/config.rs`, `src/wav.rs`, `src/main.rs` | Complete |
 | **D7** | Standalone Optimized Windows x64 Release Binary (`noise-ditch.exe`, `1.78 MB`, CPU-only, Zero GPU/Runtime Deps) | `target/release/noise-ditch.exe` | Complete |
-| **D8** | Automated Unit, WAV & COM ABI Test Suite (`cargo test --workspace`) | `noise-ditch` lib (7), bin (8), `noise-ditch-apo` COM test (1) — **All PASS** | Complete |
-| **D9** | Product Requirements Document (PRD) | `PRD.md` | Complete |
-| **D10** | System Design & Full Tech Stack Specification | `SYSTEMDESIGN.md` | Complete |
+| **D8** | Automated Unit, WAV & COM ABI Test Suite (`cargo test --workspace`) | `noise-ditch` lib (7), bin (8), `noise-ditch-apo` COM & aggregation tests (2) — **All PASS** | Complete |
+| **D9** | Product Requirements Document (PRD) | `docs/PRD.md` | Complete |
+| **D10** | System Design & Full Tech Stack Specification | `docs/SYSTEMDESIGN.md` | Complete |
 | **D11** | User & IT Setup Guide (OS/Hardware Requirements, Step-by-Step Run, Tuning & Troubleshooting) | `README.md` | Complete |
-| **D12** | Deliverables & Acceptance Checklist | `DELIVERABLES.md` | Complete |
+| **D12** | Deliverables & Acceptance Checklist | `docs/DELIVERABLES.md` | Complete |
 | **D13** | GitHub Repository Publishing & Branch Protection (2 PR Approvals Required on `main`) | `JeezHeart/noise-ditch` (`main`) | Complete |
 | **D14** | 1-Click Windows Sound Endpoint Branding Script (`CABLE Input` → `Noise Ditch`, `CABLE Output` → `Noise Ditch Microphone`) | `scripts/setup-sound-names.ps1` | Complete |
 | **D15** | Pure-Rust Windows Capture APO COM DLL (`2.01 MB`, OS-DLL-only imports, Zero-VB-Cable, In-Place Jabra Denoising inside `audiodg.exe`, Panic-Free & Zero-Alloc) | `apo/` → `target/release/noise_ditch_apo.dll` | Complete |
 | **D16** | 1-Click Windows APO Installer & Clean Uninstaller (Intel SST + Standard USB Detection, Automatic `FxProperties` Backup & Restore, Zero Reboot) | `scripts/install-apo.ps1`, `scripts/uninstall-apo.ps1` | Complete |
-| **D17** | Phase 3B Custom Windows SysVAD Virtual Audio Driver Scaffold (`NoiseDitchVAD.inf`, shared IOCTL protocol & WDK/WHQL guide) | `driver/` | Scaffolded |
 
 ---
 
@@ -40,6 +39,7 @@ This document tracks all engineering, documentation, verification, and release d
 - `wav::tests::wav_roundtrip_16khz_to_48khz` — **PASS**
 - `settings::tests::settings_roundtrip_preserves_values` — **PASS**
 - `noise_ditch_apo::tests::com_factory_query_interfaces_and_process_48khz_and_8khz` — **PASS** (full COM `DllGetClassObject` → `IClassFactory` → `IAudioProcessingObject` → `LockForProcess` → `APOProcess` @ 48 kHz & 8 kHz → `UnlockForProcess` → `DllCanUnloadNow`)
+- `noise_ditch_apo::tests::com_aggregation_supports_audiodg_outer_unknown` — **PASS** (verifies full COM Aggregation with `pUnkOuter`, required by Windows `audiodg.exe`)
 
 ### Performance & Hardware Verification
 - **Compiler Output**: `0` warnings, `0` errors on both `debug` (`test`) and `release` profiles (`rustc 1.100.1`, `stable-x86_64-pc-windows-gnu`).
@@ -65,4 +65,4 @@ This document tracks all engineering, documentation, verification, and release d
 - **Pre-PR Checklist**:
   1. Create a feature branch off `main` (`feat/...`, `fix/...`, `docs/...`).
   2. Run `cargo test --workspace` (all tests passing) and `cargo build --release --workspace` (`0` warnings).
-  3. Update [README.md](README.md), [PRD.md](PRD.md), [SYSTEMDESIGN.md](SYSTEMDESIGN.md), and [DELIVERABLES.md](DELIVERABLES.md) when user-facing behavior or architecture changes.
+  3. Update [README.md](../README.md), [PRD.md](PRD.md), [SYSTEMDESIGN.md](SYSTEMDESIGN.md), and [DELIVERABLES.md](DELIVERABLES.md) when user-facing behavior or architecture changes.

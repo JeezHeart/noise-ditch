@@ -175,7 +175,7 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 - Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
 - Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
 
-### Phase 3A (Implemented) — Pure-Rust Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)
+### Phase 3 (Implemented) — Pure-Rust Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)
 - Eliminates VB-Cable completely with **$0 signing/licensing cost** and **zero reboot**.
 - Implemented as a panic-free (`catch_unwind`), zero-allocation Rust `cdylib` COM DLL (`CLSID {7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) implementing `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, and `IAudioSystemEffects2`.
 - Runs in-place inside `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) at **~20 ms algorithmic latency** with no dual-clock drift, loading shared settings from `C:\ProgramData\NoiseDitch\settings.ini` (automatically mirrored by `noise-ditch.exe` when saving tray settings).
@@ -185,9 +185,6 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
   - *Audio engine stability*: Zero heap allocations in `APOProcess` + `catch_unwind` prevents panics from crashing `audiodg.exe`.
   - *USB port changes / major Windows updates*: Re-run `scripts/install-apo.ps1` if a new USB port creates a new endpoint GUID.
   - *Enterprise AppLocker / WDAC*: Whitelist `C:\Program Files\NoiseDitch\noise_ditch_apo.dll` via GPO or sign with an internal corporate cert.
-
-### Phase 3B (Optional Scaffold in `driver/`) — Custom SysVAD Virtual Microphone Driver
-- Fork Microsoft's open-source WDK **SysVAD** virtual audio sample (`driver/NoiseDitchVAD.inf` + `driver/include/shared_protocol.h`) to expose `"Noise Ditch Microphone"` as its own device if an EV Code Signing cert + WHQL attestation is budgeted (~$300–$500/yr).
 
 ---
 
@@ -229,12 +226,15 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 | **Target Headset** | **Jabra Evolve 20 MS** (USB) | Close-talking boom-mic call-center headset |
 | **Compatible Softphones** | **Microsoft Teams, Genesys Cloud, Five9, Avaya, Zoom, Discord** | Any Windows app that lets you choose `CABLE Output` as its microphone |
 
-### Planned Stack Additions (Phase 3)
-- **Phase 3 (Zero-VB-Cable)**: Either a native **Windows Audio Processing Object (APO)** COM DLL attached to the Jabra endpoint, or a **Microsoft WDK SysVAD** virtual microphone driver (C/C++) with WHQL attestation signing.
+### Build & Verification Commands
+```powershell
+cargo test --workspace
+cargo build --release --workspace
+```
 
 ---
 
 ## 10. Repository Governance & Related Docs
 - **Protected Branch (`main`)**: Requires Pull Requests with **2 approving reviews** and dismisses stale approvals on new commits (`cargo test --workspace` and `cargo build --release --workspace` must pass with 0 warnings before review).
-- **Related Docs**: [README.md](README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md) · [driver/README.md](driver/README.md)
+- **Related Docs**: [README.md](../README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md)
 

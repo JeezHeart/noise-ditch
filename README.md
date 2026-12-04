@@ -228,17 +228,33 @@ Branch protection is enabled on `main` (`https://github.com/JeezHeart/noise-ditc
    cargo test --workspace
    cargo build --release --workspace
    ```
-3. Update relevant documentation (`README.md`, `PRD.md`, `SYSTEMDESIGN.md`, `DELIVERABLES.md`) if behavior, architecture, or CLI flags change.
+3. Update relevant documentation (`README.md`, `docs/PRD.md`, `docs/SYSTEMDESIGN.md`, `docs/DELIVERABLES.md`) if behavior, architecture, or CLI flags change.
 4. Open a Pull Request targeting `main`. **2 approving reviews are required** before merge, and stale approvals are automatically dismissed when new commits are pushed.
 
+## Project Structure
+
+```text
+noise-ditch/
+├── Cargo.toml                  # Rust workspace (noise-ditch + apo)
+├── README.md                   # Setup, usage, tuning & contributor guide
+├── docs/
+│   ├── PRD.md                  # Product Requirements Document
+│   ├── SYSTEMDESIGN.md         # Architecture, DSP math & full tech stack
+│   └── DELIVERABLES.md         # Deliverables tracker & verification evidence
+├── src/                        # Shared DSP library + System Tray & CLI app (noise-ditch.exe)
+├── apo/                        # Pure-Rust Windows Capture APO COM DLL (noise_ditch_apo.dll)
+└── scripts/
+    ├── install-apo.ps1         # 1-click zero-VB-Cable APO installer
+    ├── uninstall-apo.ps1       # Clean APO uninstaller (restores FxProperties backup)
+    └── setup-sound-names.ps1   # Optional VB-Cable -> "Noise Ditch" sound endpoint renamer
+```
+
 ## Documentation
-- **[PRD.md](PRD.md)** — Product Requirements Document (personas, functional & non-functional requirements, scope, success criteria).
-- **[SYSTEMDESIGN.md](SYSTEMDESIGN.md)** — Architecture diagram, concurrency & clock-drift model, DSP pipeline math, latency budget, and complete tech stack.
-- **[DELIVERABLES.md](DELIVERABLES.md)** — Engineering deliverables tracker, verification evidence, and BPO rollout checklist.
-- **[driver/README.md](driver/README.md)** — Phase 3 custom Windows SysVAD Virtual Audio Driver scaffold & WDK/WHQL signing guide.
+- **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document (personas, functional & non-functional requirements, scope, success criteria).
+- **[docs/SYSTEMDESIGN.md](docs/SYSTEMDESIGN.md)** — Architecture diagram, concurrency & clock-drift model, DSP pipeline math, latency budget, and complete tech stack.
+- **[docs/DELIVERABLES.md](docs/DELIVERABLES.md)** — Engineering deliverables tracker, verification evidence, and BPO rollout checklist.
 
 ## Roadmap
 - **Phase 1 (Complete)**: Pure-Rust WASAPI bridge + RNNoise + BPO Near-Field Gate + WAV benchmark & auto-calibration.
 - **Phase 2 (Complete)**: Native Win32 System Tray UI (`noise-ditch.exe`), lock-free live DSP toggles, USB headset hot-plug auto-reconnect, persistent `settings.ini`, single-instance guard, "Start with Windows" toggle, and 1-click `Noise Ditch` Windows Sound branding script (`scripts/setup-sound-names.ps1`).
-- **Phase 3A (Complete — Recommended $0 BPO Path)**: Pure-Rust **Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)** + 1-click `scripts/install-apo.ps1` / `scripts/uninstall-apo.ps1` (zero VB-Cable, zero reboot, zero signing cost).
-- **Phase 3B (Optional Scaffold in `driver/`)**: Custom WHQL-signed **SysVAD Virtual Microphone Driver** (`NoiseDitchVAD.sys`) for organizations that want a dedicated kernel virtual mic device and have an EV Code Signing certificate.
+- **Phase 3 (Complete — Recommended $0 BPO Path)**: Pure-Rust **Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)** + 1-click `scripts/install-apo.ps1` / `scripts/uninstall-apo.ps1` (zero VB-Cable, zero reboot, zero signing cost).

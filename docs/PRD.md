@@ -75,7 +75,7 @@ BPO operations face three recurring audio pain points:
 ---
 
 ## 6. Out of Scope (Current Release — Future Roadmap)
-- Custom kernel-mode **SysVAD** virtual microphone driver (`driver/` scaffolded; production rollout requires EV Code Signing + Microsoft WHQL attestation).
+- Kernel-mode SysVAD virtual microphone driver (replaced by the $0 Windows APO architecture in `apo/`).
 - Incoming call (far-end speaker) denoising.
 - Multi-speaker voice enrollment / target speaker extraction (neural speaker diarization).
 - macOS / Linux tray implementations.
@@ -92,4 +92,4 @@ BPO operations face three recurring audio pain points:
 
 ## 8. Governance & Related Documentation
 - **Branch Protection (`main`)**: All collaborator changes must go through a Pull Request into `main` with **at least 2 approving reviews** (stale approvals dismissed on new pushes; force pushes blocked). Run `cargo test --workspace` and `cargo build --release --workspace` with `0` warnings before opening a PR.
-- **Related Docs**: [README.md](README.md) · [SYSTEMDESIGN.md](SYSTEMDESIGN.md) · [DELIVERABLES.md](DELIVERABLES.md)
+- **Related Docs**: [README.md](../README.md) · [SYSTEMDESIGN.md](SYSTEMDESIGN.md) · [DELIVERABLES.md](DELIVERABLES.md)
