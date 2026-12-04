@@ -1,3 +1,5 @@
+![Noise Ditch, CPU-only microphone noise cancellation for Windows and call center teams](docs/noise-ditch-banner.svg)
+
 # Noise Ditch (BPO Noise Blocker)
 
 Lightweight, CPU-only, open-source noise cancellation software built in pure Rust for call-center / BPO workstations using **Jabra Evolve 20 MS** headsets.

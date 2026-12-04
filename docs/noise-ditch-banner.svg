@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title description">
+  <title id="title">Noise Ditch</title>
+  <desc id="description">CPU-only microphone noise cancellation for Windows, built for call center teams.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#101a24"/>
+      <stop offset="1" stop-color="#080e16"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#55e4bb" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#55e4bb" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="signal" x2="1" y2="0">
+      <stop stop-color="#839bab" stop-opacity=".22"/>
+      <stop offset=".52" stop-color="#79f5cf" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#79f5cf" stop-opacity=".32"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#a2c6dc" stroke-opacity=".11"/>
+    </pattern>
+    <clipPath id="panel"><rect x="1" y="1" width="1198" height="358" rx="22"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#panel)">
+    <rect width="1200" height="360" fill="url(#background)"/>
+    <ellipse cx="960" cy="151" rx="425" ry="265" fill="url(#glow)"/>
+    <rect x="687" width="513" height="287" fill="url(#grid)"/>
+    <path d="M687 0V286M0 286H1200" fill="none" stroke="#263745"/>
+    <path d="M62 1h140" stroke="#79f5cf" stroke-width="3"/>
+
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <text x="62" y="64" fill="#8ff2d4" font-size="17" font-weight="700" letter-spacing="3">WINDOWS AUDIO  /  CALL CENTER TOOLS</text>
+      <text x="60" y="160" fill="#f5f9fc" font-size="89" font-weight="800" letter-spacing="-4">Noise<tspan fill="#8ff2d4"> Ditch</tspan></text>
+      <text x="64" y="207" fill="#d0dde6" font-size="26">Microphone noise cancellation for call center teams.</text>
+      <text x="64" y="247" fill="#9cb0bf" font-size="20">Native Windows tray app built in Rust.</text>
+    </g>
+
+    <path d="M712 143h14l7-25 10 53 11-86 13 120 11-75 10 25 9-12h46m211 0h17q9 0 15-12t16 0l12 24q8 15 17 0l6-12h29"
+          fill="none" stroke="url(#signal)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="950" cy="143" r="100" fill="#102128" stroke="#35575b" stroke-dasharray="3 6"/>
+    <circle cx="950" cy="143" r="85" fill="#10201f" stroke="#79f5cf" stroke-width="2"/>
+    <g fill="#a3f7df" transform="translate(909 91) scale(.104)">
+      <rect x="0" y="0" width="210" height="1000" rx="105"/>
+      <path d="M245 475C236 213 443 3 733 0c25 0 27 10 27 33 6 258-220 475-485 475-23 0-30-9-30-33Z"/>
+    </g>
+    <circle cx="1030" cy="220" r="8" fill="#8ff2d4" stroke="#102128" stroke-width="3"/>
+
+    <g font-family="Consolas, 'Courier New', monospace" font-size="19" font-weight="700" letter-spacing="1">
+      <text x="64" y="330" fill="#c9d8e2">WINDOWS x64</text>
+      <text x="347" y="330" fill="#c9d8e2">CPU ONLY</text>
+      <text x="590" y="330" fill="#c9d8e2">VB-CABLE ROUTING</text>
+      <text x="942" y="330" fill="#8ff2d4">TRAY APP</text>
+    </g>
+    <path d="M310 310v25m242-25v25m344-25v25" stroke="#344957"/>
+  </g>
+  <rect x="1" y="1" width="1198" height="358" rx="22" fill="none" stroke="#344957" stroke-width="2"/>
+</svg>
