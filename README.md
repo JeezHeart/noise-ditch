@@ -1,0 +1,183 @@
+# Open Noise Blocker (BPO Edition)
+
+Lightweight, CPU-only, open-source noise cancellation software built in pure Rust for call-center / BPO workstations using **Jabra Evolve 20 MS** headsets.
+
+Works like Krisp's virtual microphone workflow — **no GPU required**, **no Python/Electron runtime**, **~1.7 MB standalone `.exe`**, and **< 1% single-core CPU** (measured **0.64% single-core CPU** on a 48 kHz benchmark).
+
+---
+
+## System Requirements
+
+### Operating System Requirements
+| Component | Requirement |
+| :--- | :--- |
+| **OS** | Windows 10 (64-bit, 1903+) or Windows 11 (64-bit) |
+| **Audio Subsystem** | Windows WASAPI (built into Windows 10/11) |
+| **Virtual Mic Driver (Phase 1)** | [VB-Cable](https://vb-audio.com/Cable/) (`VBCABLE_Driver_Pack46.zip` recommended for Windows 10/11) |
+| **Runtime Dependencies (Agent PCs)** | **None** — copy the single `open-noise-blocker.exe` binary; no Rust, .NET, Python, or VC++ redistributable needed |
+| **Privileges** | Administrator rights required **once** to install VB-Cable; normal standard-user rights to run `open-noise-blocker.exe` |
+
+### Hardware Requirements
+| Resource | Minimum (BPO Thin/Office PC) | Recommended |
+| :--- | :--- | :--- |
+| **CPU** | Any 64-bit x86_64 dual-core CPU (Intel Celeron / Core i3 / AMD Ryzen 3+) | Intel Core i3 / i5 or AMD Ryzen 3 / 5+ |
+| **GPU** | **None required** (100% CPU-based DSP + neural denoiser) | None required |
+| **RAM** | 32 MB free RAM (app uses ~10–15 MB at runtime) | 64 MB free RAM |
+| **Disk Space** | 5 MB free (`open-noise-blocker.exe` is ~1.7 MB) | 10 MB free |
+| **Headset** | **Jabra Evolve 20 MS** (tested) or any USB / 3.5 mm close-talking boom-mic headset | Jabra Evolve 20 MS (USB, boom mic positioned ~2 cm from mouth corner) |
+
+---
+
+## Audio Pipeline
+
+```text
+[Jabra Evolve 20 MS Mic]  (WASAPI: 8 kHz / 16 kHz / 44.1 kHz / 48 kHz)
+         │
+         ▼  Streaming Catmull-Rom Resampler + 4th-order Butterworth Anti-Imaging Filter -> 48 kHz mono
+   1. 85 Hz Butterworth High-Pass Filter   -> strips AC/HVAC rumble, desk thumps, breath pops
+   2. Pure-Rust RNNoise (nnnoiseless)      -> strips keyboards, mouse clicks, fans, static (85% natural vocal blend)
+   3. BPO Near-Field Voice Gate (10 ms LA) -> combines RNNoise VAD + close-mic energy threshold
+                                              to suppress nearby coworkers talking 1–2 m away
+   4. Soft Peak Limiter                    -> prevents clipping into VoIP softphones
+         │
+         ▼  Lock-free SPSC Ring Buffer (25 ms jitter cushion + clock-drift guard for 8-hour shifts)
+[CABLE Input (VB-Audio Virtual Cable)]  ->  [Softphone: Teams / Genesys / Five9 / Avaya / Zoom]
+```
+
+---
+
+## How to Run (Step-by-Step)
+
+### 1. One-Time Virtual Cable Setup
+1. Download **`VBCABLE_Driver_Pack46.zip`** from [vb-audio.com/Cable](https://vb-audio.com/Cable/).
+2. Extract the entire ZIP archive to a folder.
+3. Right-click **`VBCABLE_Setup_x64.exe`** → **Run as administrator** → click **Install Driver**.
+4. **Reboot Windows** when prompted.
+5. After rebooting, open **Windows Settings → System → Sound** and ensure **Output (Speakers)** is set back to **`Headset Earphone (Jabra EVOLVE 20 MS)`** (not `CABLE Input`).
+
+### 2. One-Time Jabra Headset Setup
+1. Plug in your **Jabra Evolve 20 MS** via USB.
+2. Open **Control Panel → Sound → Recording** → double-click **`Headset Microphone (Jabra EVOLVE 20 MS)`**:
+   - **Levels tab**: Set slider to **`0.0 dB`** (center tick mark; avoid `+6.0 dB` boost on noisy floors).
+   - **Advanced tab**: Select the highest sample rate available (**`48000 Hz`** or **`16000 Hz`**) and **uncheck `Enable audio enhancements`**.
+   - Click **Apply → OK**.
+3. Position the boom mic **~2 cm from the corner of your mouth** so your voice is much louder than neighboring agents.
+
+### 3. Run Open Noise Blocker
+**Option A — Quickest (Default BPO settings):**
+Double-click `target\release\open-noise-blocker.exe` and minimize the console window while on calls. It automatically detects your **Jabra** mic and **`CABLE Input`**.
+
+**Option B — Auto-Calibrate to Your Floor + Live Meter (Recommended for first test):**
+Open PowerShell in the project folder and run:
+```powershell
+.\target\release\open-noise-blocker.exe --auto-calibrate --meter
+```
+Stay silent for the 3-second calibration (normal background chatter is fine), then speak normally.
+
+**Reading the Live Meter:**
+```text
+IN -48.2 dB [####----------------] | OUT -80.0 dB | VAD  12% | GATE CLOSED | xrun:0/0
+```
+- **`IN`** — Raw mic input level (`-55 dB` = quiet room, `-20 dB` = speaking).
+- **`OUT`** — Cleaned output level sent to the caller (`-70` to `-80 dB` when quiet).
+- **`VAD`** — Speech probability (`0%` = noise, `80–100%` = voice).
+- **`GATE`** — `CLOSED` when blocking background noise/chatter, `OPEN` when passing your voice.
+- **`xrun`** — Audio dropout bursts (`underruns/overruns`); should stay at `0/0`.
+
+### 4. Connect Your Softphone
+In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
+1. Set **Microphone** to **`CABLE Output (VB-Audio Virtual Cable)`**.
+2. Set **Speaker** to **`Headset Earphone (Jabra EVOLVE 20 MS)`**.
+3. Set the softphone's own built-in noise suppression to **Low** or **Off** to avoid over-processing.
+
+### 5. Stop the App
+- Press **`Ctrl + C`** in the running window (or close the window).
+- Or stop any background copy from PowerShell:
+  ```powershell
+  Stop-Process -Name open-noise-blocker -Force
+  ```
+
+---
+
+## Tuning Guide & CLI Options
+
+| Flag | Default | Purpose |
+| :--- | :--- | :--- |
+| `--list` | — | List Windows WASAPI input/output devices and supported sample rates |
+| `--calibrate [SEC]` | `3` | Measure ambient floor (stay silent) and suggest a `--threshold` value |
+| `--auto-calibrate` | off | Run 3-second calibration automatically before starting live bridge |
+| `--meter` | off | Show real-time `IN / OUT / VAD / GATE / xrun` meter |
+| `-i, --input <NAME>` | auto (`Jabra`) | Match input mic by substring |
+| `-o, --output <NAME>` | auto (`CABLE Input`) | Match virtual cable output by substring |
+| `--threshold <dBFS>` | `-34.0` | Near-field gate open threshold (raise to `-28` if coworkers bleed through; lower to `-38` for soft voices) |
+| `--vad <0.0..1.0>` | `0.45` | RNNoise voice probability required to open the gate |
+| `--floor <dB>` | `-36.0` | Closed-gate attenuation (`-48` or `-60` for near-total silence between words) |
+| `--hold <ms>` | `180` | Hold gate open after speech stops (increase to `250` if word endings clip) |
+| `--strength <0.0..1.0>` | `0.85` | RNNoise wet/dry mix (lower to `0.70` for warmer/less processed voice; `1.0` for max suppression) |
+| `--hpf <Hz>` | `85.0` | High-pass filter cutoff (`0` disables) |
+| `--gain <dB>` | `0.0` | Output makeup gain (`-24` to `+24` dB; protected by soft limiter) |
+| `--no-gate` | off | Disable near-field voice gate (HPF + RNNoise only) |
+| `--bypass` | off | Dry passthrough for A/B listening tests |
+| `--wav-in <IN> --wav-out <OUT>` | — | Process a WAV recording offline and print CPU usage (RTF) |
+
+### Common BPO Presets
+```powershell
+# Noisy open BPO floor (aggressive coworker blocking):
+.\target\release\open-noise-blocker.exe --threshold -28 --floor -54 --hold 200
+
+# More natural / warmer voice on quieter floors:
+.\target\release\open-noise-blocker.exe --auto-calibrate --strength 0.70 --meter
+
+# Offline WAV test & CPU benchmark:
+.\target\release\open-noise-blocker.exe --wav-in raw_jabra.wav --wav-out clean_jabra.wav
+```
+
+---
+
+## Deploying on BPO Agent Workstations (Auto-Start)
+1. Install **VB-Cable** once on the PC.
+2. Copy `open-noise-blocker.exe` to `C:\Program Files\OpenNoiseBlocker\`.
+3. Add a Windows Startup shortcut (or Task Scheduler task **At log on**) targeting:
+   ```text
+   "C:\Program Files\OpenNoiseBlocker\open-noise-blocker.exe" --threshold -32 --floor -48 --hold 200
+   ```
+4. Configure the agent's softphone mic to **`CABLE Output (VB-Audio Virtual Cable)`**.
+
+---
+
+## Building From Source (Developers)
+
+Requires **Rust** (`stable-x86_64-pc-windows-gnu` + WinLibs MinGW, or `stable-x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools):
+
+```powershell
+# Install toolchain via winget (lightweight GNU path — no 6 GB Visual Studio required):
+winget install -e --id Rustlang.Rustup
+winget install -e --id BrechtSanders.WinLibs.POSIX.MSVCRT
+rustup default stable-x86_64-pc-windows-gnu
+
+# Open a new PowerShell window, then test and build:
+cargo test
+cargo build --release
+```
+
+Output binary: `target\release\open-noise-blocker.exe`.
+
+---
+
+## Troubleshooting
+- **Mic shows `IN -80.0 dB` even when speaking**: Check the physical red **Mute** button on the Jabra Evolve 20 MS inline USB controller, and verify **Windows Settings → Privacy & security → Microphone** allows desktop apps.
+- **Voice sounds slightly muffled / robotic**:
+  - Run `--list` and check if the Jabra mic is locked at `8000 Hz`. Unplug/replug the Jabra USB and set **16000 Hz** or **48000 Hz** in Sound → Recording → Properties → Advanced.
+  - Try `--strength 0.70` and make sure your softphone's built-in noise suppression is set to Low/Off.
+- **No sound in headset after installing VB-Cable**: Switch Windows default Output device back to **`Headset Earphone (Jabra EVOLVE 20 MS)`**.
+- **`Access is denied` when rebuilding**: Close all running instances first (`Stop-Process -Name open-noise-blocker -Force`).
+
+---
+
+## Documentation
+- **[SYSTEMDESIGN.md](SYSTEMDESIGN.md)** — Full architecture diagram, concurrency & clock-drift model, DSP pipeline math, latency budget, and complete tech stack.
+
+## Roadmap
+- **Phase 1 (Complete)**: Pure-Rust WASAPI bridge + RNNoise + BPO Near-Field Gate + WAV benchmark & auto-calibration.
+- **Phase 2**: Lightweight native Windows System Tray UI (no Electron/GPU) with quick toggle, threshold slider, saved config, and auto-start.
+- **Phase 3**: Custom signed **SysVAD Virtual Microphone Driver** (`"OpenNoiseBlocker Mic"`) or **Windows APO** directly on the Jabra endpoint (zero VB-Cable dependency).
