@@ -14,7 +14,7 @@ This document tracks all engineering, documentation, verification, and release d
 | **D4** | Native Win32 System Tray UI (Programmatic Color Status Icons, Live Preset Menus, Live 3s Calibration, Start-with-Windows Registry Toggle, Single-Instance Mutex) | `src/tray.rs` | Complete |
 | **D5** | Persistent User Configuration (`%APPDATA%\NoiseDitch\settings.ini`) | `src/settings.rs` | Complete |
 | **D6** | Zero-Dependency CLI Parser, Device Listing, Live Terminal Meter & Offline WAV Benchmark Tool | `src/config.rs`, `src/wav.rs`, `src/main.rs` | Complete |
-| **D7** | Standalone Optimized Windows x64 Release Binary (`noise-ditch.exe`, `1.78 MB`, CPU-only, Zero GPU/Runtime Deps) | `target/release/noise-ditch.exe` | Complete |
+| **D7** | Standalone Windows x64 release binary with bundled Montserrat (about 2.82 MB in the dashboard preview) | `target/release/noise-ditch.exe` | Built |
 | **D8** | Automated Unit, WAV & COM ABI Test Suite (`cargo test --workspace`) | `noise-ditch` lib (7), bin (8), `noise-ditch-apo` COM & aggregation tests (2) — **All PASS** | Complete |
 | **D9** | Product Requirements Document (PRD) | `docs/PRD.md` | Complete |
 | **D10** | System Design & Full Tech Stack Specification | `docs/SYSTEMDESIGN.md` | Complete |
@@ -58,12 +58,14 @@ The developer laptop builds the installer. IT and a designated agent verify it o
 - [ ] **Agent and listener:** Make an internal Aircall test call. Set the Aircall microphone to **CABLE Output** (or **Noise Ditch Microphone**) and the speaker to **Jabra**. Repeat the same phrases with the tray app in bypass and with noise cancellation active. Include normal floor chatter, keyboard noise, and pauses. Confirm reduced background noise, clear speech starts and endings, and no audible dropouts. If the company has an evaluation copy of its current alternative, compare it using the same headset and conditions.
 - [ ] **Agent and IT:** Verify USB reconnect and, if enabled for the rollout, **Start with Windows** after signing back in. During a test call, verify rollback by switching Aircall's microphone back to **Jabra** and confirming raw mic audio works. To remove the app, turn off its startup option, quit the tray app, and uninstall Noise Ditch.
 - [ ] **IT:** On the pilot PC, confirm the tray logo, dashboard, and separate device rows. Switch between light and dark mode and check that the choice survives app restart. Restart Windows Explorer outside of a call and confirm the tray icon returns.
+- [ ] **IT:** Recheck the final narrow Overview and Audio Setup after the spacing fix. Confirm card labels fit and wrapped device names stay within their rows.
 - [ ] **IT:** On a PC with VB-CABLE already installed, confirm setup skips the driver, upgrades keep app settings, and uninstall leaves VB-CABLE available.
 - [ ] **Senior developer and IT:** Record the installer version, Windows version, headset, pass/fail results, and any issues. Confirm the [VB-Audio distribution terms](https://vb-audio.com/Services/licensing.htm) for the rollout. Approve a small agent pilot before expanding deployment.
 - [x] Built the standalone `noise-ditch.exe` for Windows x64.
 - [x] Compiled the initial `NoiseDitchSetup.exe` with the tray app and the official base VB-CABLE Pack 46 ZIP. That build detected both endpoints on a PC with VB-CABLE already installed.
-- [x] Built the dashboard preview with the Pandr-styled cards, live charts, light/dark mode, and the branded tray and window icons.
-- [x] Observed live input and output charts on the developer laptop using its built-in microphone and VB-CABLE. Also confirmed that the app reports offline when VB-CABLE is configured as its input. This was a local routing check without Aircall.
+- [x] Built the redesigned Windows preview and installer with the Pandr header, Montserrat, equal-width dBFS digits, and two live charts on a shared scale. All 17 workspace tests passed.
+- [x] Checked light and dark modes, changing live levels and traces, pause/resume, and Audio Setup navigation locally with a laptop microphone and VB-CABLE. A narrow preview revealed clipping; the spacing fix compiled, and the final narrow visual pass is pending.
+- [x] Confirmed earlier that the app reports offline when VB-CABLE is configured as its own input. These local checks did not use Aircall.
 
 Use an installer built from the dashboard update for the pilot. The earlier 0.3.0 handoff ZIP contains the older tray build. Build instructions are in the [README](../README.md#build-the-tray-installer).
 

@@ -29,19 +29,23 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IsDialogMessageW,
-        IsWindowVisible, KillTimer, ShowWindow,
+        IsIconic, IsWindowVisible, KillTimer, ShowWindow,
         MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, MB_ICONINFORMATION, MB_OK,
         MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-        SendMessageW, CW_USEDEFAULT, ICON_BIG, ICON_SMALL, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
+        SendMessageW, CW_USEDEFAULT, ICON_BIG, ICON_SMALL, MINMAXINFO, SW_HIDE, SW_RESTORE, SW_SHOW,
+        SW_SHOWNORMAL, TPM_BOTTOMALIGN,
         TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
-        WM_SETICON, WM_TIMER, WNDCLASSW, WS_CAPTION,
-        WS_MINIMIZEBOX, WS_SYSMENU,
+        WM_GETMINMAXINFO, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::audio::{AudioSupervisor, BridgeState};
     use crate::config::DspConfig;
-    use crate::dashboard::{Dashboard, HEIGHT, THEME_COMMAND, WIDTH};
+    use crate::dashboard::{
+        Dashboard, HEIGHT, MIN_HEIGHT, MIN_WIDTH, OVERVIEW_COMMAND, SETUP_COMMAND, THEME_COMMAND,
+        WIDTH,
+    };
     use crate::dsp::LiveDspControl;
     use crate::settings::{config_dir, save_settings, save_user_settings, SavedSettings};
 
@@ -220,7 +224,8 @@ mod imp {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME
+                    | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 WIDTH,
@@ -348,6 +353,23 @@ mod imp {
                 }
                 0
             }
+            WM_SIZE => {
+                TRAY_STATE.with(|slot| {
+                    if let Ok(guard) = slot.try_borrow() {
+                        if let Some(dashboard) = guard.as_ref().and_then(|state| state.dashboard.as_ref()) {
+                            dashboard.layout(hwnd);
+                        }
+                    }
+                });
+                0
+            }
+            WM_GETMINMAXINFO if lparam != 0 => {
+                let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+                let info = &mut *(lparam as *mut MINMAXINFO);
+                info.ptMinTrackSize.x = MIN_WIDTH;
+                info.ptMinTrackSize.y = MIN_HEIGHT;
+                result
+            }
             WM_CLOSE => {
                 KillTimer(hwnd, TIMER_DASHBOARD_ID);
                 crate::dashboard::clear_history();
@@ -397,7 +419,7 @@ mod imp {
         unsafe {
             if ready {
                 refresh_dashboard();
-                ShowWindow(hwnd, SW_SHOWNORMAL);
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
                 SetForegroundWindow(hwnd);
                 SetTimer(hwnd, TIMER_DASHBOARD_ID, 100, None);
             } else {
@@ -424,14 +446,14 @@ mod imp {
             let route = if running {
                 let description = supervisor.status_text();
                 match description.split_once(" -> ") {
-                    Some((mic, cable)) => (format!("Microphone: {mic}"), format!("Virtual cable: {cable}")),
-                    None => (description, String::new()),
+                    Some((mic, cable)) => (mic.to_string(), cable.to_string()),
+                    None => (description, "Not connected".to_string()),
                 }
             } else {
                 let detail = supervisor.status_text();
                 (
                     detail.strip_prefix("Waiting: ").unwrap_or("Waiting for the microphone and VB-CABLE.").to_string(),
-                    String::new(),
+                    "Not connected".to_string(),
                 )
             };
             let levels = running.then(|| {
@@ -659,6 +681,17 @@ mod imp {
 
         if cmd_id == CMD_DASHBOARD {
             open_dashboard(hwnd);
+            return;
+        }
+
+        if cmd_id == OVERVIEW_COMMAND || cmd_id == SETUP_COMMAND {
+            TRAY_STATE.with(|slot| {
+                if let Ok(guard) = slot.try_borrow() {
+                    if let Some(dashboard) = guard.as_ref().and_then(|state| state.dashboard.as_ref()) {
+                        unsafe { dashboard.select_page(hwnd, cmd_id == SETUP_COMMAND) };
+                    }
+                }
+            });
             return;
         }
 

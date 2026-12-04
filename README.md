@@ -6,7 +6,7 @@ Lightweight, CPU-only, open-source noise cancellation software built in pure Rus
 
 Noise Ditch sends cleaned microphone audio to your softphone through VB-CABLE. It runs on the CPU and needs no Python or Electron runtime.
 
-**Pilot status:** The dashboard and audio route have been exercised locally with a laptop microphone and VB-CABLE. Clean installation and a Jabra test call in Aircall are still pending on a company workstation.
+**Pilot status:** Light and dark modes, live levels, pause/resume, and Audio Setup were checked locally using a laptop microphone and VB-CABLE. Final narrow-window visuals, a clean install, and a Jabra test call in Aircall are still pending.
 
 ---
 
@@ -74,8 +74,9 @@ Open **Noise Ditch** from Start to see the dashboard. Leave the app running duri
   - **Green badge:** Ready. Noise cancellation is on.
   - **Amber badge:** Calibrating or paused. When paused, microphone audio passes through unfiltered.
   - **Red badge:** Connecting or audio offline. Check your headset and VB-CABLE if red persists.
-- Click the tray logo to open the dashboard. **Overview** shows noise cancellation status, a pause/resume control, and separate input and output cards with the current level and the last five seconds of audio activity. **Audio Setup** shows the active microphone and virtual cable on separate rows, plus which devices to select in Aircall.
+- Click the tray logo to open the dashboard. **Overview** shows the call status, noise cancellation control, and two five-second charts on the same −96 to 0 dBFS scale. The cards stack in a narrow window, and **Signal Route** keeps the connected devices visible. Open **Audio Setup** for the device choices in Aircall.
 - Light and dark mode are available from the button at the top right. New installations default to dark, and Noise Ditch remembers your choice.
+- The dashboard bundles Montserrat Regular and Bold and uses equal-width digits for the live dBFS readings. The font is loaded only for Noise Ditch. [Montserrat font license](assets/fonts/montserrat/OFL.txt)
 - Right-click the tray logo for quick controls, strength and gate presets, room calibration, **Start with Windows**, and **Quit**. Closing the dashboard returns Noise Ditch to the tray so it can keep processing the call.
 - If the logo is missing, check **Show hidden icons** near the clock. Noise Ditch attempts to restore its icon when Windows recreates the taskbar.
 - Settings are automatically saved to `%APPDATA%\NoiseDitch\settings.ini`, and a single-instance guard prevents accidentally launching duplicate copies.
