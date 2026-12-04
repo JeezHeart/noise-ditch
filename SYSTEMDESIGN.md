@@ -13,7 +13,7 @@ Call-center (BPO) floors create an unusually difficult acoustic environment for 
 | :--- | :--- | :--- |
 | **Single-Core CPU** | < 2% on standard x86_64 CPU | **~0.64%** (RTF `0.0064` @ 48 kHz) |
 | **GPU Requirement** | None (0% GPU) | **None** |
-| **Binary Footprint** | < 5 MB standalone native `.exe` | **1.72 MB** (zero runtime DLLs) |
+| **Binary Footprint** | < 5 MB standalone native `.exe` | **1.78 MB** (with native Win32 System Tray UI, zero runtime DLLs) |
 | **DSP Algorithmic Latency** | ≤ 20 ms | **20 ms** (10 ms RNNoise frame + 10 ms gate lookahead) |
 | **Steady-State Heap Allocations** | Zero on audio callbacks & DSP loop | **Zero** after startup |
 | **External Runtime Dependencies** | None on agent PCs (Phase 1 uses VB-Cable) | Single `.exe` + VB-Cable |
@@ -61,9 +61,11 @@ flowchart LR
 | :--- | :--- | :--- |
 | `src/main.rs` | Entry point; dispatches Help, List, Calibrate, Offline WAV, and Live Bridge modes | Main thread |
 | `src/config.rs` | Zero-dependency CLI parser, constants (`48 kHz`, `480` samples), BPO-tuned `DspConfig` defaults | Main thread |
-| `src/audio.rs` | WASAPI device enumeration, best sample-rate negotiation, Jabra/Virtual-Cable auto-detection, 3-second calibration, lock-free SPSC audio bridge, optional terminal meter | Main thread + OS Audio Callback threads + DSP Worker thread |
-| `src/dsp.rs` | Real-time 4-stage mono DSP pipeline (`BiquadHighPass`, `nnnoiseless::DenoiseState`, `NearFieldGate`, `soft_limit`) | DSP Worker thread / Offline WAV |
+| `src/audio.rs` | WASAPI device enumeration, best sample-rate negotiation, Jabra/Virtual-Cable auto-detection, 3-second calibration, `AudioSupervisor` with USB hot-plug auto-reconnect, lock-free SPSC bridge, optional terminal meter | Main thread + Supervisor + OS Audio Callbacks + DSP Worker |
+| `src/dsp.rs` | Real-time 4-stage mono DSP pipeline (`BiquadHighPass`, `nnnoiseless::DenoiseState`, `NearFieldGate`, `soft_limit`) + lock-free `LiveDspControl` atomics | DSP Worker thread / Offline WAV |
 | `src/resample.rs` | Zero-overhead passthrough (when `in_rate == out_rate`) or 4-point Catmull-Rom streaming resampler with cascaded 4th-order Butterworth anti-aliasing / anti-imaging filter | DSP Worker thread / Offline WAV |
+| `src/settings.rs` | Zero-dependency INI persistence (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | Main / Tray UI thread |
+| `src/tray.rs` | Native Win32 System Tray (`Shell_NotifyIconW`, GDI programmatic status icons, context menu, `HKCU\...\Run` autostart, `Local\` single-instance mutex) | Win32 UI message loop thread |
 | `src/wav.rs` | Offline WAV reader/writer (`hound`) + Real-Time Factor (RTF) CPU benchmark | Main thread |
 
 ---
@@ -186,9 +188,9 @@ Two clean enterprise paths exist once DSP quality is validated across the BPO fl
 | :--- | :--- | :--- | :--- |
 | **Language** | **Rust** (Edition 2021) | `rustc 1.100.1` (`stable`) | Native C-level speed, memory safety without garbage collection pauses on real-time audio threads, single standalone `.exe` |
 | **Build Toolchain** | **Rustup + WinLibs MinGW-w64** | `stable-x86_64-pc-windows-gnu` + `BrechtSanders.WinLibs.POSIX.MSVCRT` (`16.2.0`) | Self-contained Windows x64 compilation without requiring the 6 GB Visual Studio C++ Build Tools (MSVC toolchain also supported) |
-| **Release Optimization** | Cargo `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true` | `1.72 MB` stripped binary | Maximizes DSP throughput (`~0.64%` single-core CPU) while keeping deployment binary tiny |
+| **Release Optimization** | Cargo `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true` | `1.78 MB` stripped binary | Maximizes DSP throughput (`~0.64%` single-core CPU) while keeping deployment binary tiny |
 
-### Direct Crate Dependencies (`Cargo.toml` — 5 Pure-Rust Crates)
+### Direct Crate Dependencies (`Cargo.toml` — 6 Pure-Rust Crates)
 | Crate | Version | License | Role in Project |
 | :--- | :---: | :---: | :--- |
 | **`cpal`** | `0.15.3` | Apache-2.0 | Low-level cross-platform audio I/O; talks directly to **Windows WASAPI** for capture & playback |
@@ -196,6 +198,7 @@ Two clean enterprise paths exist once DSP quality is validated across the BPO fl
 | **`ringbuf`** | `0.4.8` | MIT / Apache-2.0 | Lock-free Single-Producer Single-Consumer (SPSC) ring buffers (`HeapRb<f32>`) connecting audio callbacks and DSP thread without mutexes |
 | **`hound`** | `3.5.1` | Apache-2.0 | Pure-Rust WAV reader/writer for offline Jabra recording tests and Real-Time Factor (CPU %) benchmarking |
 | **`ctrlc`** | `3.5.3` | MIT / Apache-2.0 | Graceful `Ctrl+C` signal handling for clean WASAPI stream shutdown |
+| **`windows-sys`** | `0.61.2` | MIT / Apache-2.0 | Raw Win32 bindings (Windows-only) for `Shell_NotifyIconW` tray UI, GDI icons, `CreateMutexW` single-instance lock, and `HKCU\...\Run` autostart |
 
 ### In-House DSP & Concurrency Stack (Zero Extra Crates)
 | Component | Implementation | Location |

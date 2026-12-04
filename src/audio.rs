@@ -1,7 +1,7 @@
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
-use std::thread;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -10,11 +10,29 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 
 use crate::config::{DspConfig, FRAME_SIZE, INTERNAL_SAMPLE_RATE};
-use crate::dsp::{rms_db, BiquadHighPass, FrameMetrics, NoiseBlockerPipeline};
+use crate::dsp::{rms_db, BiquadHighPass, FrameMetrics, LiveDspControl, NoiseBlockerPipeline};
 use crate::resample::StreamingResampler;
 
-/// Lock-free telemetry shared between the DSP thread and optional terminal meter.
-struct SharedMetrics {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BridgeState {
+    Connecting = 0,
+    Running = 1,
+    Reconnecting = 2,
+}
+
+impl BridgeState {
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Running,
+            2 => Self::Reconnecting,
+            _ => Self::Connecting,
+        }
+    }
+}
+
+/// Lock-free telemetry shared between the DSP thread, CLI meter, and Tray UI.
+pub struct SharedMetrics {
     input_db_bits: AtomicU32,
     output_db_bits: AtomicU32,
     vad_bits: AtomicU32,
@@ -24,7 +42,7 @@ struct SharedMetrics {
 }
 
 impl SharedMetrics {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             input_db_bits: AtomicU32::new((-100.0f32).to_bits()),
             output_db_bits: AtomicU32::new((-100.0f32).to_bits()),
@@ -45,7 +63,7 @@ impl SharedMetrics {
         self.gate_open.store(m.gate_open, Ordering::Relaxed);
     }
 
-    fn load(&self) -> (f32, f32, f32, bool, u32, u32) {
+    pub fn load(&self) -> (f32, f32, f32, bool, u32, u32) {
         (
             f32::from_bits(self.input_db_bits.load(Ordering::Relaxed)),
             f32::from_bits(self.output_db_bits.load(Ordering::Relaxed)),
@@ -55,6 +73,381 @@ impl SharedMetrics {
             self.overruns.load(Ordering::Relaxed),
         )
     }
+}
+
+/// Supervised, auto-reconnecting WASAPI audio bridge for the System Tray UI.
+/// Automatically recovers if the Jabra USB headset is unplugged and plugged back in.
+pub struct AudioSupervisor {
+    stop_flag: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
+    status_text: Arc<Mutex<String>>,
+    live_ctrl: Arc<LiveDspControl>,
+    metrics: Arc<SharedMetrics>,
+    calibrate_frames: Arc<AtomicU32>,
+    calibration_done: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl AudioSupervisor {
+    pub fn start(
+        input_filter: Option<String>,
+        output_filter: Option<String>,
+        dsp_cfg: DspConfig,
+        live_ctrl: Arc<LiveDspControl>,
+    ) -> Self {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(AtomicU8::new(BridgeState::Connecting as u8));
+        let status_text = Arc::new(Mutex::new("Connecting audio devices...".to_string()));
+        let metrics = Arc::new(SharedMetrics::new());
+        let calibrate_frames = Arc::new(AtomicU32::new(0));
+        let calibration_done = Arc::new(AtomicBool::new(false));
+
+        let sup_stop = Arc::clone(&stop_flag);
+        let sup_state = Arc::clone(&state);
+        let sup_text = Arc::clone(&status_text);
+        let sup_ctrl = Arc::clone(&live_ctrl);
+        let sup_metrics = Arc::clone(&metrics);
+        let sup_cal_frames = Arc::clone(&calibrate_frames);
+        let sup_cal_done = Arc::clone(&calibration_done);
+
+        let handle = thread::Builder::new()
+            .name("noise-blocker-supervisor".to_string())
+            .spawn(move || {
+                while !sup_stop.load(Ordering::Relaxed) {
+                    sup_state.store(BridgeState::Connecting as u8, Ordering::Relaxed);
+                    let stream_broken = Arc::new(AtomicBool::new(false));
+
+                    match start_bridge_session(
+                        input_filter.as_deref(),
+                        output_filter.as_deref(),
+                        dsp_cfg.clone(),
+                        Arc::clone(&sup_ctrl),
+                        Arc::clone(&sup_metrics),
+                        Arc::clone(&stream_broken),
+                        Arc::clone(&sup_cal_frames),
+                        Arc::clone(&sup_cal_done),
+                    ) {
+                        Ok(session) => {
+                            let label = format!("{} -> {}", session.in_name, session.out_name);
+                            if let Ok(mut guard) = sup_text.lock() {
+                                *guard = label;
+                            }
+                            sup_state.store(BridgeState::Running as u8, Ordering::Relaxed);
+
+                            while !sup_stop.load(Ordering::Relaxed)
+                                && !stream_broken.load(Ordering::Acquire)
+                            {
+                                thread::sleep(Duration::from_millis(120));
+                            }
+
+                            session.stop();
+
+                            if !sup_stop.load(Ordering::Relaxed) {
+                                sup_state.store(BridgeState::Reconnecting as u8, Ordering::Relaxed);
+                                if let Ok(mut guard) = sup_text.lock() {
+                                    *guard = "Headset disconnected — waiting to reconnect..."
+                                        .to_string();
+                                }
+                                sleep_interruptible(&sup_stop, Duration::from_secs(2));
+                            }
+                        }
+                        Err(err) => {
+                            sup_state.store(BridgeState::Reconnecting as u8, Ordering::Relaxed);
+                            let short = err.lines().next().unwrap_or("Waiting for audio devices...");
+                            if let Ok(mut guard) = sup_text.lock() {
+                                *guard = format!("Waiting: {short}");
+                            }
+                            sleep_interruptible(&sup_stop, Duration::from_secs(2));
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            stop_flag,
+            state,
+            status_text,
+            live_ctrl,
+            metrics,
+            calibrate_frames,
+            calibration_done,
+            handle,
+        }
+    }
+
+    pub fn state(&self) -> BridgeState {
+        BridgeState::from_u8(self.state.load(Ordering::Relaxed))
+    }
+
+    pub fn status_text(&self) -> String {
+        self.status_text
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "Running".to_string())
+    }
+
+    pub fn live_ctrl(&self) -> &Arc<LiveDspControl> {
+        &self.live_ctrl
+    }
+
+    #[allow(dead_code)]
+    pub fn metrics(&self) -> &Arc<SharedMetrics> {
+        &self.metrics
+    }
+
+    /// Triggers a zero-interruption 3-second ambient floor calibration directly on the live DSP stream.
+    pub fn trigger_live_calibration(&self) {
+        self.calibration_done.store(false, Ordering::Release);
+        self.calibrate_frames.store(300, Ordering::Release); // 300 x 10ms = 3.0s
+    }
+
+    pub fn is_calibrating(&self) -> bool {
+        self.calibrate_frames.load(Ordering::Relaxed) > 0
+    }
+
+    /// Returns `true` once after a live calibration completes (and clears the flag).
+    pub fn take_calibration_completed(&self) -> bool {
+        self.calibration_done.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn stop(mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn sleep_interruptible(stop: &AtomicBool, total: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < total && !stop.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(150));
+    }
+}
+
+struct BridgeSession {
+    in_name: String,
+    out_name: String,
+    in_rate: u32,
+    in_channels: usize,
+    in_format: SampleFormat,
+    out_rate: u32,
+    out_channels: usize,
+    out_format: SampleFormat,
+    worker_running: Arc<AtomicBool>,
+    input_stream: Stream,
+    output_stream: Stream,
+    worker: JoinHandle<()>,
+}
+
+impl BridgeSession {
+    fn stop(self) {
+        self.worker_running.store(false, Ordering::SeqCst);
+        drop(self.input_stream);
+        drop(self.output_stream);
+        self.worker.thread().unpark();
+        let _ = self.worker.join();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_bridge_session(
+    input_filter: Option<&str>,
+    output_filter: Option<&str>,
+    dsp_cfg: DspConfig,
+    live_ctrl: Arc<LiveDspControl>,
+    metrics: Arc<SharedMetrics>,
+    stream_broken: Arc<AtomicBool>,
+    calibrate_frames: Arc<AtomicU32>,
+    calibration_done: Arc<AtomicBool>,
+) -> Result<BridgeSession, String> {
+    let host = cpal::default_host();
+    let input_dev = select_input_device(&host, input_filter)?;
+    let output_dev = select_output_device(&host, output_filter)?;
+
+    let in_name = input_dev.name().unwrap_or_else(|_| "<unknown>".to_string());
+    let out_name = output_dev.name().unwrap_or_else(|_| "<unknown>".to_string());
+
+    let in_cfg = pick_best_input_config(&input_dev)?;
+    let out_cfg = output_dev
+        .default_output_config()
+        .map_err(|e| format!("Failed to get output device config: {e}"))?;
+
+    let in_rate = in_cfg.sample_rate().0;
+    let in_channels = in_cfg.channels() as usize;
+    let in_format = in_cfg.sample_format();
+    let in_stream_cfg: StreamConfig = in_cfg.into();
+
+    let out_rate = out_cfg.sample_rate().0;
+    let out_channels = out_cfg.channels() as usize;
+    let out_format = out_cfg.sample_format();
+    let out_stream_cfg: StreamConfig = out_cfg.into();
+
+    // Lock-free SPSC ring buffers: capture callback -> DSP worker -> playback callback
+    let in_rb_cap = (in_rate as usize / 5).max(FRAME_SIZE * 4);
+    let out_rb_cap = (out_rate as usize / 5).max(FRAME_SIZE * 4);
+    let (mut in_prod, mut in_cons) = HeapRb::<f32>::new(in_rb_cap).split();
+    let (mut out_prod, mut out_cons) = HeapRb::<f32>::new(out_rb_cap).split();
+
+    let worker_running = Arc::new(AtomicBool::new(true));
+    let dsp_running = Arc::clone(&worker_running);
+    let dsp_metrics = Arc::clone(&metrics);
+    let max_out_buffered = ((out_rate as usize) * 70) / 1000; // cap output drift at ~70 ms
+    let prefill_samples = ((out_rate as usize) * 25) / 1000; // 25 ms jitter buffer cushion
+
+    let worker = thread::Builder::new()
+        .name("noise-blocker-dsp".to_string())
+        .spawn(move || {
+            let mut pipeline = NoiseBlockerPipeline::new(dsp_cfg);
+            let mut in_resampler = StreamingResampler::new(in_rate, INTERNAL_SAMPLE_RATE);
+            let mut out_resampler = StreamingResampler::new(INTERNAL_SAMPLE_RATE, out_rate);
+
+            let mut raw_chunk = Vec::with_capacity(1024);
+            let mut mono_48k_queue = Vec::with_capacity(FRAME_SIZE * 4);
+            let mut out_resampled = Vec::with_capacity(FRAME_SIZE * 2);
+            let mut cal_samples: Vec<f32> = Vec::with_capacity(320);
+            let mut frame_in = [0.0f32; FRAME_SIZE];
+            let mut frame_out = [0.0f32; FRAME_SIZE];
+
+            while dsp_running.load(Ordering::Relaxed) {
+                raw_chunk.clear();
+                while raw_chunk.len() < 512 {
+                    match in_cons.try_pop() {
+                        Some(s) => raw_chunk.push(s),
+                        None => break,
+                    }
+                }
+
+                if raw_chunk.is_empty() {
+                    thread::park_timeout(Duration::from_millis(3));
+                    continue;
+                }
+
+                in_resampler.process(&raw_chunk, &mut mono_48k_queue);
+
+                let mut consumed = 0;
+                while mono_48k_queue.len() - consumed >= FRAME_SIZE {
+                    frame_in.copy_from_slice(&mono_48k_queue[consumed..consumed + FRAME_SIZE]);
+                    consumed += FRAME_SIZE;
+
+                    pipeline.sync_live_control(&live_ctrl);
+                    let m = pipeline.process_frame(&frame_in, &mut frame_out);
+                    dsp_metrics.store(m);
+
+                    // Optional zero-interruption live calibration (triggered from System Tray)
+                    let rem = calibrate_frames.load(Ordering::Acquire);
+                    if rem > 0 {
+                        if m.input_db.is_finite() {
+                            cal_samples.push(m.input_db);
+                        }
+                        if rem == 1 {
+                            calibrate_frames.store(0, Ordering::Release);
+                            if !cal_samples.is_empty() {
+                                cal_samples.sort_by(|a, b| a.total_cmp(b));
+                                let p95_idx = ((cal_samples.len() as f32) * 0.95) as usize;
+                                let p95_db = cal_samples[p95_idx.min(cal_samples.len() - 1)];
+                                let suggested = (p95_db + 6.0).clamp(-48.0, -18.0);
+                                live_ctrl.set_gate_open_db(suggested);
+                            }
+                            cal_samples.clear();
+                            calibration_done.store(true, Ordering::Release);
+                        } else {
+                            calibrate_frames.store(rem - 1, Ordering::Release);
+                        }
+                    }
+
+                    out_resampled.clear();
+                    out_resampler.process(&frame_out, &mut out_resampled);
+
+                    // Clock-drift guard: prevent latency creep over long 8-hour BPO shifts.
+                    if out_prod.occupied_len() > max_out_buffered {
+                        dsp_metrics.overruns.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    let pushed = out_prod.push_slice(&out_resampled);
+                    if pushed < out_resampled.len() {
+                        dsp_metrics.overruns.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+
+                if consumed > 0 {
+                    mono_48k_queue.drain(0..consumed);
+                }
+            }
+        })
+        .map_err(|e| format!("Failed to spawn DSP worker thread: {e}"))?;
+
+    let worker_thread = worker.thread().clone();
+    let wake_threshold = ((in_rate as usize) / 100).max(64);
+    let cap_metrics = Arc::clone(&metrics);
+    let cap_broken = Arc::clone(&stream_broken);
+
+    let input_stream = build_capture_stream(
+        &input_dev,
+        &in_stream_cfg,
+        in_format,
+        in_channels,
+        cap_broken,
+        move |mono| {
+            if in_prod.try_push(mono).is_err() {
+                cap_metrics.overruns.fetch_add(1, Ordering::Relaxed);
+            }
+            if in_prod.occupied_len() >= wake_threshold {
+                worker_thread.unpark();
+            }
+        },
+    )?;
+
+    let play_metrics = Arc::clone(&metrics);
+    let play_broken = Arc::clone(&stream_broken);
+    let mut playback_primed = false;
+    let output_stream = build_playback_stream(
+        &output_dev,
+        &out_stream_cfg,
+        out_format,
+        out_channels,
+        play_broken,
+        move || {
+            if !playback_primed {
+                if out_cons.occupied_len() >= prefill_samples {
+                    playback_primed = true;
+                } else {
+                    return 0.0;
+                }
+            }
+            match out_cons.try_pop() {
+                Some(s) => s,
+                None => {
+                    play_metrics.underruns.fetch_add(1, Ordering::Relaxed);
+                    playback_primed = false;
+                    0.0
+                }
+            }
+        },
+    )?;
+
+    input_stream
+        .play()
+        .map_err(|e| format!("Failed to start input stream: {e}"))?;
+    output_stream
+        .play()
+        .map_err(|e| format!("Failed to start output stream: {e}"))?;
+
+    Ok(BridgeSession {
+        in_name,
+        out_name,
+        in_rate,
+        in_channels,
+        in_format,
+        out_rate,
+        out_channels,
+        out_format,
+        worker_running,
+        input_stream,
+        output_stream,
+        worker,
+    })
 }
 
 pub fn list_devices() -> Result<(), String> {
@@ -179,9 +572,17 @@ pub fn calibrate_noise_floor(input_filter: Option<&str>, seconds: u32) -> Result
     println!("Please stay SILENT for {seconds} seconds (normal BPO floor background is fine)...");
 
     let (mut prod, mut cons) = HeapRb::<f32>::new(in_rate as usize * (seconds as usize + 2)).split();
-    let stream = build_capture_stream(&input_dev, &stream_cfg, sample_format, in_channels, move |mono| {
-        let _ = prod.try_push(mono);
-    })?;
+    let broken = Arc::new(AtomicBool::new(false));
+    let stream = build_capture_stream(
+        &input_dev,
+        &stream_cfg,
+        sample_format,
+        in_channels,
+        broken,
+        move |mono| {
+            let _ = prod.try_push(mono);
+        },
+    )?;
 
     stream
         .play()
@@ -207,7 +608,6 @@ pub fn calibrate_noise_floor(input_filter: Option<&str>, seconds: u32) -> Result
         return Err("Insufficient audio captured during calibration.".to_string());
     }
 
-    // Measure 10 ms frames after 85 Hz HPF (matching live pipeline energy measurement)
     let mut hpf = BiquadHighPass::new(85.0, in_rate as f32);
     hpf.process_slice(&mut collected);
 
@@ -226,7 +626,6 @@ pub fn calibrate_noise_floor(input_filter: Option<&str>, seconds: u32) -> Result
     let median_db = frame_dbs[frame_dbs.len() / 2];
     let p95_idx = ((frame_dbs.len() as f32) * 0.95) as usize;
     let p95_db = frame_dbs[p95_idx.min(frame_dbs.len() - 1)];
-    // Place gate 6 dB above the 95th-percentile ambient floor, clamped to practical BPO bounds.
     let suggested_db = (p95_db + 6.0).clamp(-48.0, -18.0);
 
     println!("Calibration results:");
@@ -247,34 +646,47 @@ pub fn run_live_bridge(
     if auto_calibrate {
         let suggested = calibrate_noise_floor(input_filter, 3)?;
         dsp_cfg.gate_open_db = suggested;
-        println!("Applied auto-calibrated gate threshold: {:.1} dBFS\n", suggested);
+        println!(
+            "Applied auto-calibrated gate threshold: {:.1} dBFS\n",
+            suggested
+        );
     }
 
-    let host = cpal::default_host();
-    let input_dev = select_input_device(&host, input_filter)?;
-    let output_dev = select_output_device(&host, output_filter)?;
+    let running = Arc::new(AtomicBool::new(true));
+    {
+        let r = Arc::clone(&running);
+        ctrlc::set_handler(move || {
+            r.store(false, Ordering::SeqCst);
+        })
+        .map_err(|e| format!("Failed to install Ctrl+C handler: {e}"))?;
+    }
 
-    let in_name = input_dev.name().unwrap_or_else(|_| "<unknown>".to_string());
-    let out_name = output_dev.name().unwrap_or_else(|_| "<unknown>".to_string());
+    let live_ctrl = Arc::new(LiveDspControl::from_config(&dsp_cfg));
+    let metrics = Arc::new(SharedMetrics::new());
+    let stream_broken = Arc::new(AtomicBool::new(false));
+    let cal_frames = Arc::new(AtomicU32::new(0));
+    let cal_done = Arc::new(AtomicBool::new(false));
 
-    let in_cfg = pick_best_input_config(&input_dev)?;
-    let out_cfg = output_dev
-        .default_output_config()
-        .map_err(|e| format!("Failed to get output device config: {e}"))?;
-
-    let in_rate = in_cfg.sample_rate().0;
-    let in_channels = in_cfg.channels() as usize;
-    let in_format = in_cfg.sample_format();
-    let in_stream_cfg: StreamConfig = in_cfg.into();
-
-    let out_rate = out_cfg.sample_rate().0;
-    let out_channels = out_cfg.channels() as usize;
-    let out_format = out_cfg.sample_format();
-    let out_stream_cfg: StreamConfig = out_cfg.into();
+    let session = start_bridge_session(
+        input_filter,
+        output_filter,
+        dsp_cfg.clone(),
+        Arc::clone(&live_ctrl),
+        Arc::clone(&metrics),
+        Arc::clone(&stream_broken),
+        cal_frames,
+        cal_done,
+    )?;
 
     println!("=== Open Noise Blocker (Live WASAPI Bridge) ===");
-    println!("  Input  : {in_name} ({in_rate} Hz, {in_channels} ch, {in_format:?})");
-    println!("  Output : {out_name} ({out_rate} Hz, {out_channels} ch, {out_format:?})");
+    println!(
+        "  Input  : {} ({} Hz, {} ch, {:?})",
+        session.in_name, session.in_rate, session.in_channels, session.in_format
+    );
+    println!(
+        "  Output : {} ({} Hz, {} ch, {:?})",
+        session.out_name, session.out_rate, session.out_channels, session.out_format
+    );
     println!(
         "  Engine : HPF {:.0} Hz | RNNoise {:.0}% | Near-Field Gate: {}",
         dsp_cfg.hpf_cutoff_hz,
@@ -296,144 +708,7 @@ pub fn run_live_bridge(
     }
     println!("  Press Ctrl+C to stop.\n");
 
-    let running = Arc::new(AtomicBool::new(true));
-    {
-        let r = Arc::clone(&running);
-        ctrlc::set_handler(move || {
-            r.store(false, Ordering::SeqCst);
-        })
-        .map_err(|e| format!("Failed to install Ctrl+C handler: {e}"))?;
-    }
-
-    let metrics = Arc::new(SharedMetrics::new());
-
-    // Lock-free SPSC ring buffers:
-    //  capture callback -> DSP worker -> playback callback
-    // Capacity ~200 ms prevents overruns during brief OS scheduling hiccups while
-    // drift trimming keeps steady-state buffering tight (~20 ms).
-    let in_rb_cap = (in_rate as usize / 5).max(FRAME_SIZE * 4);
-    let out_rb_cap = (out_rate as usize / 5).max(FRAME_SIZE * 4);
-    let (mut in_prod, mut in_cons) = HeapRb::<f32>::new(in_rb_cap).split();
-    let (mut out_prod, mut out_cons) = HeapRb::<f32>::new(out_rb_cap).split();
-
-    let dsp_running = Arc::clone(&running);
-    let dsp_metrics = Arc::clone(&metrics);
-    let max_out_buffered = ((out_rate as usize) * 70) / 1000; // cap output drift at ~70 ms
-    let prefill_samples = ((out_rate as usize) * 25) / 1000; // 25 ms jitter buffer cushion
-
-    let worker = thread::Builder::new()
-        .name("noise-blocker-dsp".to_string())
-        .spawn(move || {
-            let mut pipeline = NoiseBlockerPipeline::new(dsp_cfg);
-            let mut in_resampler = StreamingResampler::new(in_rate, INTERNAL_SAMPLE_RATE);
-            let mut out_resampler = StreamingResampler::new(INTERNAL_SAMPLE_RATE, out_rate);
-
-            let mut raw_chunk = Vec::with_capacity(1024);
-            let mut mono_48k_queue = Vec::with_capacity(FRAME_SIZE * 4);
-            let mut out_resampled = Vec::with_capacity(FRAME_SIZE * 2);
-            let mut frame_in = [0.0f32; FRAME_SIZE];
-            let mut frame_out = [0.0f32; FRAME_SIZE];
-
-            while dsp_running.load(Ordering::Relaxed) {
-                raw_chunk.clear();
-                while raw_chunk.len() < 512 {
-                    match in_cons.try_pop() {
-                        Some(s) => raw_chunk.push(s),
-                        None => break,
-                    }
-                }
-
-                if raw_chunk.is_empty() {
-                    thread::park_timeout(Duration::from_millis(3));
-                    continue;
-                }
-
-                in_resampler.process(&raw_chunk, &mut mono_48k_queue);
-
-                let mut consumed = 0;
-                while mono_48k_queue.len() - consumed >= FRAME_SIZE {
-                    frame_in.copy_from_slice(&mono_48k_queue[consumed..consumed + FRAME_SIZE]);
-                    consumed += FRAME_SIZE;
-
-                    let m = pipeline.process_frame(&frame_in, &mut frame_out);
-                    dsp_metrics.store(m);
-
-                    out_resampled.clear();
-                    out_resampler.process(&frame_out, &mut out_resampled);
-
-                    // Clock-drift guard: prevent latency creep over long 8-hour BPO shifts.
-                    if out_prod.occupied_len() > max_out_buffered {
-                        dsp_metrics.overruns.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                    let pushed = out_prod.push_slice(&out_resampled);
-                    if pushed < out_resampled.len() {
-                        dsp_metrics.overruns.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-
-                if consumed > 0 {
-                    mono_48k_queue.drain(0..consumed);
-                }
-            }
-        })
-        .map_err(|e| format!("Failed to spawn DSP worker thread: {e}"))?;
-
-    let worker_thread = worker.thread().clone();
-    let wake_threshold = ((in_rate as usize) / 100).max(64); // ~10 ms of input samples
-    let cap_metrics = Arc::clone(&metrics);
-
-    let input_stream = build_capture_stream(
-        &input_dev,
-        &in_stream_cfg,
-        in_format,
-        in_channels,
-        move |mono| {
-            if in_prod.try_push(mono).is_err() {
-                cap_metrics.overruns.fetch_add(1, Ordering::Relaxed);
-            }
-            if in_prod.occupied_len() >= wake_threshold {
-                worker_thread.unpark();
-            }
-        },
-    )?;
-
-    let play_metrics = Arc::clone(&metrics);
-    let mut playback_primed = false;
-    let output_stream = build_playback_stream(
-        &output_dev,
-        &out_stream_cfg,
-        out_format,
-        out_channels,
-        move || {
-            if !playback_primed {
-                if out_cons.occupied_len() >= prefill_samples {
-                    playback_primed = true;
-                } else {
-                    return 0.0;
-                }
-            }
-            match out_cons.try_pop() {
-                Some(s) => s,
-                None => {
-                    // Count one underrun burst and briefly re-prime to avoid robotic micro-stutters.
-                    play_metrics.underruns.fetch_add(1, Ordering::Relaxed);
-                    playback_primed = false;
-                    0.0
-                }
-            }
-        },
-    )?;
-
-    input_stream
-        .play()
-        .map_err(|e| format!("Failed to start input stream: {e}"))?;
-    output_stream
-        .play()
-        .map_err(|e| format!("Failed to start output stream: {e}"))?;
-
-    // Main loop: idle at very low CPU, optionally rendering a lightweight terminal meter.
-    while running.load(Ordering::Relaxed) {
+    while running.load(Ordering::Relaxed) && !stream_broken.load(Ordering::Acquire) {
         if show_meter {
             let (in_db, out_db, vad, open, underruns, overruns) = metrics.load();
             let bar = render_db_bar(in_db, 20);
@@ -456,11 +731,11 @@ pub fn run_live_bridge(
     if show_meter {
         println!();
     }
+    if stream_broken.load(Ordering::Acquire) {
+        println!("Audio device disconnected. (Use `--tray` for automatic USB hot-plug reconnect.)");
+    }
     println!("Stopping audio streams...");
-    drop(input_stream);
-    drop(output_stream);
-    worker.thread().unpark();
-    let _ = worker.join();
+    session.stop();
     println!("Stopped cleanly.");
     Ok(())
 }
@@ -517,7 +792,6 @@ fn select_input_device(host: &cpal::Host, filter: Option<&str>) -> Result<Device
         ));
     }
 
-    // Auto-detect Jabra headset first
     if let Ok(devices) = host.input_devices() {
         for dev in devices {
             if let Ok(name) = dev.name() {
@@ -550,7 +824,6 @@ fn select_output_device(host: &cpal::Host, filter: Option<&str>) -> Result<Devic
         ));
     }
 
-    // Auto-detect a virtual audio cable (never silently default to speakers to prevent feedback!)
     let virtual_hints = ["cable input", "vb-audio", "virtual audio", "voicemeeter"];
     if let Ok(devices) = host.output_devices() {
         for dev in devices {
@@ -577,12 +850,16 @@ fn build_capture_stream<F>(
     config: &StreamConfig,
     format: SampleFormat,
     channels: usize,
+    stream_broken: Arc<AtomicBool>,
     mut on_mono: F,
 ) -> Result<Stream, String>
 where
     F: FnMut(f32) + Send + 'static,
 {
-    let err_fn = |err| eprintln!("WASAPI input stream error: {err}");
+    let err_fn = move |err| {
+        eprintln!("WASAPI input stream error: {err}");
+        stream_broken.store(true, Ordering::Release);
+    };
     let ch = channels.max(1);
     let inv_ch = 1.0 / (ch as f32);
 
@@ -648,12 +925,16 @@ fn build_playback_stream<F>(
     config: &StreamConfig,
     format: SampleFormat,
     channels: usize,
+    stream_broken: Arc<AtomicBool>,
     mut next_mono: F,
 ) -> Result<Stream, String>
 where
     F: FnMut() -> f32 + Send + 'static,
 {
-    let err_fn = |err| eprintln!("WASAPI output stream error: {err}");
+    let err_fn = move |err| {
+        eprintln!("WASAPI output stream error: {err}");
+        stream_broken.store(true, Ordering::Release);
+    };
     let ch = channels.max(1);
 
     let stream = match format {

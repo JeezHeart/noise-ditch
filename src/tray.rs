@@ -1,0 +1,854 @@
+#[cfg(windows)]
+mod imp {
+    use std::cell::RefCell;
+    use std::ffi::OsStr;
+    use std::mem::{size_of, zeroed};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use std::sync::Arc;
+
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT,
+        WPARAM,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, HBITMAP,
+    };
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    };
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+        NIM_MODIFY, NOTIFYICONDATAW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
+        MessageBoxW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+        TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, MB_ICONINFORMATION, MB_OK,
+        MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+        SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY,
+        WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    };
+
+    use crate::audio::{AudioSupervisor, BridgeState};
+    use crate::config::DspConfig;
+    use crate::dsp::LiveDspControl;
+    use crate::settings::{config_dir, save_settings, SavedSettings};
+
+    const WM_TRAYICON: u32 = WM_APP + 1;
+    const TIMER_POLL_ID: usize = 1;
+    const TRAY_UID: u32 = 1;
+
+    // Menu command IDs
+    const CMD_TOGGLE_NC: usize = 1001;
+    const CMD_TOGGLE_GATE: usize = 1002;
+    const CMD_STRENGTH_70: usize = 1010;
+    const CMD_STRENGTH_85: usize = 1011;
+    const CMD_STRENGTH_100: usize = 1012;
+    const CMD_THRESH_40: usize = 1020;
+    const CMD_THRESH_34: usize = 1021;
+    const CMD_THRESH_28: usize = 1022;
+    const CMD_THRESH_24: usize = 1023;
+    const CMD_FLOOR_24: usize = 1030;
+    const CMD_FLOOR_36: usize = 1031;
+    const CMD_FLOOR_48: usize = 1032;
+    const CMD_FLOOR_60: usize = 1033;
+    const CMD_CALIBRATE: usize = 1040;
+    const CMD_AUTOSTART: usize = 1050;
+    const CMD_OPEN_CONFIG: usize = 1051;
+    const CMD_QUIT: usize = 1099;
+
+    const REG_RUN_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const REG_VALUE_NAME: &str = "OpenNoiseBlocker";
+
+    pub struct SingleInstanceGuard(HANDLE);
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    /// Acquires a per-session named mutex so agents cannot accidentally run two bridges at once.
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        let name = to_wide("Local\\OpenNoiseBlocker_SingleInstance");
+        unsafe {
+            let handle = CreateMutexW(null(), 1, name.as_ptr());
+            if handle.is_null() {
+                return None;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
+                return None;
+            }
+            Some(SingleInstanceGuard(handle))
+        }
+    }
+
+    /// Returns true if Windows created a dedicated console window solely for this process
+    /// (i.e. double-clicked from Explorer rather than run inside an existing terminal).
+    pub fn launched_from_explorer() -> bool {
+        let mut pids = [0u32; 2];
+        let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 2) };
+        count == 1
+    }
+
+    pub fn show_already_running_notice() {
+        let title = to_wide("Open Noise Blocker");
+        let body = to_wide(
+            "Open Noise Blocker is already running.\nCheck the system tray icon near the clock.",
+        );
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONINFORMATION,
+            );
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum IconKind {
+        Active,
+        Paused,
+        Reconnecting,
+    }
+
+    struct TrayAppState {
+        hwnd: HWND,
+        supervisor: AudioSupervisor,
+        settings: SavedSettings,
+        icon_active: HICON,
+        icon_paused: HICON,
+        icon_reconnecting: HICON,
+        last_icon: IconKind,
+        last_tip: String,
+    }
+
+    thread_local! {
+        static TRAY_STATE: RefCell<Option<TrayAppState>> = const { RefCell::new(None) };
+    }
+
+    pub fn run_tray_app(
+        mut settings: SavedSettings,
+        cli_input: Option<String>,
+        cli_output: Option<String>,
+        cli_dsp_override: Option<DspConfig>,
+        hide_console: bool,
+    ) -> Result<(), String> {
+        let Some(_guard) = acquire_single_instance() else {
+            if hide_console {
+                show_already_running_notice();
+            } else {
+                eprintln!("Open Noise Blocker is already running (check your system tray).");
+            }
+            return Ok(());
+        };
+
+        if let Some(i) = cli_input {
+            settings.input_device = Some(i);
+        }
+        if let Some(o) = cli_output {
+            settings.output_device = Some(o);
+        }
+        if let Some(dsp) = cli_dsp_override {
+            settings.dsp = dsp;
+        }
+
+        if hide_console {
+            unsafe {
+                FreeConsole();
+            }
+        }
+
+        let live_ctrl = Arc::new(LiveDspControl::from_config(&settings.dsp));
+        let supervisor = AudioSupervisor::start(
+            settings.input_device.clone(),
+            settings.output_device.clone(),
+            settings.dsp.clone(),
+            live_ctrl,
+        );
+
+        unsafe {
+            let hinstance = GetModuleHandleW(null());
+            let class_name = to_wide("OpenNoiseBlockerTrayClass");
+
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinstance,
+                lpszClassName: class_name.as_ptr(),
+                ..zeroed()
+            };
+            RegisterClassW(&wc);
+
+            let title = to_wide("Open Noise Blocker");
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                hinstance,
+                null(),
+            );
+            if hwnd.is_null() {
+                supervisor.stop();
+                return Err("Failed to create Win32 tray message window.".to_string());
+            }
+
+            // Crisp 32x32 programmatic icons (Green = Active, Amber = Paused, Red = Reconnecting)
+            let icon_active = create_status_icon(16, 185, 129); // Emerald
+            let icon_paused = create_status_icon(245, 158, 11); // Amber
+            let icon_reconnecting = create_status_icon(239, 68, 68); // Coral Red
+
+            let initial_tip = "Open Noise Blocker — Starting...".to_string();
+            add_tray_icon(hwnd, icon_active, &initial_tip);
+
+            TRAY_STATE.with(|slot| {
+                *slot.borrow_mut() = Some(TrayAppState {
+                    hwnd,
+                    supervisor,
+                    settings,
+                    icon_active,
+                    icon_paused,
+                    icon_reconnecting,
+                    last_icon: IconKind::Active,
+                    last_tip: initial_tip,
+                });
+            });
+
+            SetTimer(hwnd, TIMER_POLL_ID, 500, None);
+
+            let mut msg: MSG = zeroed();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            KillTimer(hwnd, TIMER_POLL_ID);
+            remove_tray_icon(hwnd);
+
+            TRAY_STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().take() {
+                    state.supervisor.stop();
+                    if !state.icon_active.is_null() {
+                        DestroyIcon(state.icon_active);
+                    }
+                    if !state.icon_paused.is_null() {
+                        DestroyIcon(state.icon_paused);
+                    }
+                    if !state.icon_reconnecting.is_null() {
+                        DestroyIcon(state.icon_reconnecting);
+                    }
+                }
+            });
+        }
+
+        Ok(())
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_TRAYICON => {
+                let mouse_msg = (lparam & 0xFFFF) as u32;
+                if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
+                    show_context_menu(hwnd);
+                }
+                0
+            }
+            WM_COMMAND => {
+                let cmd_id = (wparam & 0xFFFF) as usize;
+                handle_menu_command(hwnd, cmd_id);
+                0
+            }
+            WM_TIMER => {
+                if wparam == TIMER_POLL_ID {
+                    refresh_tray_status();
+                }
+                0
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn refresh_tray_status() {
+        TRAY_STATE.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(state) = guard.as_mut() else {
+                return;
+            };
+
+            if state.supervisor.take_calibration_completed() {
+                state.settings.dsp.gate_open_db = state.supervisor.live_ctrl().gate_open_db();
+                let _ = save_settings(&state.settings);
+            }
+
+            let bridge_state = state.supervisor.state();
+            let bypass = state.supervisor.live_ctrl().is_bypass();
+            let calibrating = state.supervisor.is_calibrating();
+
+            let (kind, tip) = if calibrating {
+                (
+                    IconKind::Paused,
+                    "Open Noise Blocker — Calibrating room noise (stay silent 3s)...".to_string(),
+                )
+            } else {
+                match bridge_state {
+                    BridgeState::Running if bypass => (
+                        IconKind::Paused,
+                        format!("Open Noise Blocker — PAUSED ({})", state.supervisor.status_text()),
+                    ),
+                    BridgeState::Running => (
+                        IconKind::Active,
+                        format!(
+                            "Open Noise Blocker — ACTIVE ({:.0}%, gate {:.0} dB)",
+                            state.supervisor.live_ctrl().strength() * 100.0,
+                            state.supervisor.live_ctrl().gate_open_db()
+                        ),
+                    ),
+                    BridgeState::Connecting | BridgeState::Reconnecting => (
+                        IconKind::Reconnecting,
+                        format!("Open Noise Blocker — {}", state.supervisor.status_text()),
+                    ),
+                }
+            };
+
+            if kind != state.last_icon || tip != state.last_tip {
+                let hicon = match kind {
+                    IconKind::Active => state.icon_active,
+                    IconKind::Paused => state.icon_paused,
+                    IconKind::Reconnecting => state.icon_reconnecting,
+                };
+                unsafe {
+                    update_tray_icon(state.hwnd, hicon, &tip);
+                }
+                state.last_icon = kind;
+                state.last_tip = tip;
+            }
+        });
+    }
+
+    unsafe fn show_context_menu(hwnd: HWND) {
+        TRAY_STATE.with(|slot| {
+            let guard = slot.borrow();
+            let Some(state) = guard.as_ref() else {
+                return;
+            };
+
+            let ctrl = state.supervisor.live_ctrl();
+            let nc_enabled = !ctrl.is_bypass();
+            let gate_enabled = ctrl.is_gate_enabled();
+            let strength = ctrl.strength();
+            let open_db = ctrl.gate_open_db();
+            let floor_db = ctrl.gate_floor_db();
+            let calibrating = state.supervisor.is_calibrating();
+            let autostart = is_autostart_enabled();
+
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+
+            // Status header
+            let status_prefix = match state.supervisor.state() {
+                BridgeState::Running if nc_enabled => "Active",
+                BridgeState::Running => "Paused",
+                _ => "Waiting",
+            };
+            let header = format!("{status_prefix}: {}", state.supervisor.status_text());
+            append_item(menu, MF_STRING | MF_GRAYED, 0, &header);
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+            // Core toggles
+            append_check(menu, CMD_TOGGLE_NC, "Noise Cancellation", nc_enabled);
+            append_check(
+                menu,
+                CMD_TOGGLE_GATE,
+                "Near-Field BPO Gate (Block Coworkers)",
+                gate_enabled,
+            );
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+            // Strength submenu
+            let str_menu = CreatePopupMenu();
+            append_check(
+                str_menu,
+                CMD_STRENGTH_70,
+                "Natural Voice (70%)",
+                (strength - 0.70).abs() < 0.05,
+            );
+            append_check(
+                str_menu,
+                CMD_STRENGTH_85,
+                "Balanced BPO (85%)",
+                (strength - 0.85).abs() < 0.05,
+            );
+            append_check(
+                str_menu,
+                CMD_STRENGTH_100,
+                "Maximum Suppression (100%)",
+                strength >= 0.95,
+            );
+            append_submenu(
+                menu,
+                str_menu,
+                &format!("Suppression Strength ({:.0}%)", strength * 100.0),
+            );
+
+            // Gate threshold submenu
+            let thr_menu = CreatePopupMenu();
+            append_check(
+                thr_menu,
+                CMD_THRESH_40,
+                "Quiet Room (-40 dB)",
+                (open_db - (-40.0)).abs() < 1.5,
+            );
+            append_check(
+                thr_menu,
+                CMD_THRESH_34,
+                "Normal Office (-34 dB)",
+                (open_db - (-34.0)).abs() < 1.5,
+            );
+            append_check(
+                thr_menu,
+                CMD_THRESH_28,
+                "Noisy BPO Floor (-28 dB)",
+                (open_db - (-28.0)).abs() < 1.5,
+            );
+            append_check(
+                thr_menu,
+                CMD_THRESH_24,
+                "Very Noisy Floor (-24 dB)",
+                (open_db - (-24.0)).abs() < 1.5,
+            );
+            append_submenu(
+                menu,
+                thr_menu,
+                &format!("Gate Threshold ({open_db:.1} dB)"),
+            );
+
+            // Gate floor submenu
+            let flr_menu = CreatePopupMenu();
+            append_check(
+                flr_menu,
+                CMD_FLOOR_24,
+                "Gentle (-24 dB)",
+                (floor_db - (-24.0)).abs() < 2.0,
+            );
+            append_check(
+                flr_menu,
+                CMD_FLOOR_36,
+                "Standard (-36 dB)",
+                (floor_db - (-36.0)).abs() < 2.0,
+            );
+            append_check(
+                flr_menu,
+                CMD_FLOOR_48,
+                "Deep (-48 dB)",
+                (floor_db - (-48.0)).abs() < 2.0,
+            );
+            append_check(
+                flr_menu,
+                CMD_FLOOR_60,
+                "Near-Mute (-60 dB)",
+                floor_db <= -55.0,
+            );
+            append_submenu(menu, flr_menu, &format!("Closed Gate Floor ({floor_db:.0} dB)"));
+
+            // Live calibration
+            if calibrating {
+                append_item(
+                    menu,
+                    MF_STRING | MF_GRAYED,
+                    CMD_CALIBRATE,
+                    "Calibrating Room (stay silent 3s)...",
+                );
+            } else {
+                append_item(
+                    menu,
+                    MF_STRING,
+                    CMD_CALIBRATE,
+                    "Auto-Calibrate Room Floor (3s)",
+                );
+            }
+
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            append_check(menu, CMD_AUTOSTART, "Start with Windows", autostart);
+            append_item(menu, MF_STRING, CMD_OPEN_CONFIG, "Open Settings Folder");
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            append_item(menu, MF_STRING, CMD_QUIT, "Quit");
+
+            let mut pt: POINT = zeroed();
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(hwnd);
+            TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+                pt.x,
+                pt.y,
+                0,
+                hwnd,
+                null(),
+            );
+            DestroyMenu(menu);
+        });
+    }
+
+    fn handle_menu_command(_hwnd: HWND, cmd_id: usize) {
+        if cmd_id == CMD_QUIT {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            return;
+        }
+
+        if cmd_id == CMD_AUTOSTART {
+            let currently = is_autostart_enabled();
+            let _ = set_autostart(!currently);
+            return;
+        }
+
+        if cmd_id == CMD_OPEN_CONFIG {
+            let dir = config_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let op = to_wide("open");
+            let path_w = to_wide(&dir.to_string_lossy());
+            unsafe {
+                ShellExecuteW(
+                    null_mut(),
+                    op.as_ptr(),
+                    path_w.as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+            return;
+        }
+
+        TRAY_STATE.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(state) = guard.as_mut() else {
+                return;
+            };
+            let ctrl = state.supervisor.live_ctrl();
+            let mut changed = true;
+
+            match cmd_id {
+                CMD_TOGGLE_NC => {
+                    let next = !ctrl.is_bypass();
+                    ctrl.set_bypass(next);
+                    state.settings.dsp.bypass = next;
+                }
+                CMD_TOGGLE_GATE => {
+                    let next = !ctrl.is_gate_enabled();
+                    ctrl.set_gate_enabled(next);
+                    state.settings.dsp.gate_enabled = next;
+                }
+                CMD_STRENGTH_70 => {
+                    ctrl.set_strength(0.70);
+                    state.settings.dsp.suppression_strength = 0.70;
+                }
+                CMD_STRENGTH_85 => {
+                    ctrl.set_strength(0.85);
+                    state.settings.dsp.suppression_strength = 0.85;
+                }
+                CMD_STRENGTH_100 => {
+                    ctrl.set_strength(1.0);
+                    state.settings.dsp.suppression_strength = 1.0;
+                }
+                CMD_THRESH_40 => {
+                    ctrl.set_gate_open_db(-40.0);
+                    state.settings.dsp.gate_open_db = -40.0;
+                }
+                CMD_THRESH_34 => {
+                    ctrl.set_gate_open_db(-34.0);
+                    state.settings.dsp.gate_open_db = -34.0;
+                }
+                CMD_THRESH_28 => {
+                    ctrl.set_gate_open_db(-28.0);
+                    state.settings.dsp.gate_open_db = -28.0;
+                }
+                CMD_THRESH_24 => {
+                    ctrl.set_gate_open_db(-24.0);
+                    state.settings.dsp.gate_open_db = -24.0;
+                }
+                CMD_FLOOR_24 => {
+                    ctrl.set_gate_floor_db(-24.0);
+                    state.settings.dsp.gate_floor_db = -24.0;
+                }
+                CMD_FLOOR_36 => {
+                    ctrl.set_gate_floor_db(-36.0);
+                    state.settings.dsp.gate_floor_db = -36.0;
+                }
+                CMD_FLOOR_48 => {
+                    ctrl.set_gate_floor_db(-48.0);
+                    state.settings.dsp.gate_floor_db = -48.0;
+                }
+                CMD_FLOOR_60 => {
+                    ctrl.set_gate_floor_db(-60.0);
+                    state.settings.dsp.gate_floor_db = -60.0;
+                }
+                CMD_CALIBRATE => {
+                    state.supervisor.trigger_live_calibration();
+                    changed = false;
+                }
+                _ => changed = false,
+            }
+
+            if changed {
+                let _ = save_settings(&state.settings);
+            }
+        });
+
+        refresh_tray_status();
+    }
+
+    unsafe fn append_item(menu: HMENU, flags: u32, id: usize, label: &str) {
+        let wide = to_wide(label);
+        AppendMenuW(menu, flags, id, wide.as_ptr());
+    }
+
+    unsafe fn append_check(menu: HMENU, id: usize, label: &str, checked: bool) {
+        let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+        append_item(menu, flags, id, label);
+    }
+
+    unsafe fn append_submenu(parent: HMENU, sub: HMENU, label: &str) {
+        let wide = to_wide(label);
+        AppendMenuW(parent, MF_POPUP, sub as usize, wide.as_ptr());
+    }
+
+    unsafe fn add_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) {
+        let mut nid = make_nid(hwnd, hicon, tip);
+        Shell_NotifyIconW(NIM_ADD, &mut nid);
+    }
+
+    unsafe fn update_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) {
+        let mut nid = make_nid(hwnd, hicon, tip);
+        Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+    }
+
+    unsafe fn remove_tray_icon(hwnd: HWND) {
+        let mut nid: NOTIFYICONDATAW = zeroed();
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_UID;
+        Shell_NotifyIconW(NIM_DELETE, &mut nid);
+    }
+
+    fn make_nid(hwnd: HWND, hicon: HICON, tip: &str) -> NOTIFYICONDATAW {
+        let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_UID;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAYICON;
+        nid.hIcon = hicon;
+
+        let wide: Vec<u16> = tip.encode_utf16().take(127).collect();
+        for (dst, &src) in nid.szTip.iter_mut().zip(wide.iter()) {
+            *dst = src;
+        }
+        nid
+    }
+
+    /// Generates a crisp 32x32 colored circle tray icon with a white audio-bar glyph
+    /// using pure GDI (zero external image assets or icon crates).
+    unsafe fn create_status_icon(r: u8, g: u8, b: u8) -> HICON {
+        const SIZE: i32 = 32;
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: SIZE,
+                biHeight: -SIZE, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..zeroed()
+            },
+            bmiColors: [zeroed(); 1],
+        };
+
+        let mut bits_ptr: *mut core::ffi::c_void = null_mut();
+        let hbm_color: HBITMAP = CreateDIBSection(
+            null_mut(),
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits_ptr,
+            null_mut(),
+            0,
+        );
+        if hbm_color.is_null() || bits_ptr.is_null() {
+            return null_mut();
+        }
+
+        let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (SIZE * SIZE * 4) as usize);
+        let cx = 15.5f32;
+        let cy = 15.5f32;
+        let radius = 14.0f32;
+
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let idx = ((y * SIZE + x) * 4) as usize;
+
+                if dist > radius + 0.5 {
+                    pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
+                    continue;
+                }
+
+                // Simple white 3-bar equalizer / voice glyph centered inside the circle
+                let in_left_bar = (9..=11).contains(&x) && (12..=19).contains(&y);
+                let in_mid_bar = (14..=17).contains(&x) && (8..=23).contains(&y);
+                let in_right_bar = (20..=22).contains(&x) && (12..=19).contains(&y);
+                let is_glyph = in_left_bar || in_mid_bar || in_right_bar;
+
+                let alpha = if dist <= radius - 0.5 {
+                    255u8
+                } else {
+                    (((radius + 0.5 - dist).clamp(0.0, 1.0)) * 255.0) as u8
+                };
+
+                if is_glyph {
+                    // BGRA white
+                    pixels[idx] = 255;
+                    pixels[idx + 1] = 255;
+                    pixels[idx + 2] = 255;
+                    pixels[idx + 3] = 255;
+                } else {
+                    // BGRA status color
+                    pixels[idx] = b;
+                    pixels[idx + 1] = g;
+                    pixels[idx + 2] = r;
+                    pixels[idx + 3] = alpha;
+                }
+            }
+        }
+
+        let mask_bits = [0u8; (SIZE * SIZE / 8) as usize];
+        let hbm_mask: HBITMAP = CreateBitmap(SIZE, SIZE, 1, 1, mask_bits.as_ptr() as *const _);
+
+        let info = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: hbm_mask,
+            hbmColor: hbm_color,
+        };
+        let hicon = CreateIconIndirect(&info);
+        DeleteObject(hbm_color as _);
+        DeleteObject(hbm_mask as _);
+        hicon
+    }
+
+    fn is_autostart_enabled() -> bool {
+        let subkey = to_wide(REG_RUN_PATH);
+        let value_name = to_wide(REG_VALUE_NAME);
+        unsafe {
+            let mut hkey: HKEY = null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+                return false;
+            }
+            let mut size = 0u32;
+            let status = RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                null(),
+                null_mut(),
+                null_mut(),
+                &mut size,
+            );
+            RegCloseKey(hkey);
+            status == 0 && size > 0
+        }
+    }
+
+    fn set_autostart(enable: bool) -> Result<(), String> {
+        let subkey = to_wide(REG_RUN_PATH);
+        let value_name = to_wide(REG_VALUE_NAME);
+        unsafe {
+            let mut hkey: HKEY = null_mut();
+            let status =
+                RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey);
+            if status != 0 {
+                return Err(format!("Failed to open Run registry key (code {status})"));
+            }
+            let res = if enable {
+                let exe = std::env::current_exe()
+                    .map_err(|e| format!("Failed to locate executable path: {e}"))?;
+                let cmd = format!("\"{}\" --tray", exe.display());
+                let wide = to_wide(&cmd);
+                let byte_len = (wide.len() * size_of::<u16>()) as u32;
+                let st = RegSetValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    wide.as_ptr() as *const u8,
+                    byte_len,
+                );
+                if st == 0 {
+                    Ok(())
+                } else {
+                    Err(format!("RegSetValueExW failed (code {st})"))
+                }
+            } else {
+                let _ = RegDeleteValueW(hkey, value_name.as_ptr());
+                Ok(())
+            };
+            RegCloseKey(hkey);
+            res
+        }
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+}
+
+#[cfg(windows)]
+pub use imp::{acquire_single_instance, launched_from_explorer, run_tray_app};
+
+#[cfg(not(windows))]
+pub fn launched_from_explorer() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn run_tray_app(
+    _settings: crate::settings::SavedSettings,
+    _cli_input: Option<String>,
+    _cli_output: Option<String>,
+    _cli_dsp_override: Option<crate::config::DspConfig>,
+    _hide_console: bool,
+) -> Result<(), String> {
+    Err("System Tray mode is only supported on Windows.".to_string())
+}

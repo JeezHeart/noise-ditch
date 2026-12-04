@@ -65,6 +65,12 @@ pub enum Command {
         output_path: PathBuf,
         dsp: DspConfig,
     },
+    RunTray {
+        input: Option<String>,
+        output: Option<String>,
+        dsp_override: Option<DspConfig>,
+        hide_console: bool,
+    },
     RunLive {
         input: Option<String>,
         output: Option<String>,
@@ -83,11 +89,13 @@ USAGE:
   open-noise-blocker [OPTIONS]
 
 MODES:
+  --tray                        Run in the Windows System Tray (default when double-clicked)
+  --cli                         Force console mode even when launched from Explorer
   --list                        List available Windows audio input/output devices
   --calibrate [SEC]             Measure room/chatter floor on mic (default 3s) and suggest threshold
   --wav-in <FILE> --wav-out <FILE>
                                 Process a WAV file offline and report CPU usage / RTF
-  (default)                     Run live WASAPI mic -> denoiser -> virtual mic bridge
+  (default in terminal)         Run live WASAPI mic -> denoiser -> virtual mic bridge
 
 DEVICE OPTIONS:
   -i, --input <NAME>            Input mic substring (default: auto-detect 'Jabra', else system default)
@@ -116,6 +124,9 @@ pub fn parse_args() -> Result<Command, String> {
     let mut i = 0;
 
     let mut list_devices = false;
+    let mut force_tray = false;
+    let mut force_cli = false;
+    let mut dsp_touched = false;
     let mut calibrate_only = false;
     let mut calibrate_seconds: u32 = 3;
     let mut auto_calibrate = false;
@@ -126,11 +137,15 @@ pub fn parse_args() -> Result<Command, String> {
     let mut wav_out: Option<PathBuf> = None;
     let mut dsp = DspConfig::default();
 
+    let no_args = args.is_empty();
+
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
             "-h" | "--help" => return Ok(Command::Help),
             "--list" => list_devices = true,
+            "--tray" => force_tray = true,
+            "--cli" => force_cli = true,
             "--calibrate" => {
                 calibrate_only = true;
                 if i + 1 < args.len() && !args[i + 1].starts_with('-') {
@@ -162,39 +177,52 @@ pub fn parse_args() -> Result<Command, String> {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--threshold")?;
                 dsp.gate_open_db = v.clamp(-80.0, -3.0);
+                dsp_touched = true;
             }
             "--vad" => {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--vad")?;
                 dsp.vad_threshold = v.clamp(0.0, 1.0);
+                dsp_touched = true;
             }
             "--floor" => {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--floor")?;
                 dsp.gate_floor_db = if v > 0.0 { -v } else { v }.clamp(-96.0, 0.0);
+                dsp_touched = true;
             }
             "--hold" => {
                 i += 1;
                 let v: u32 = parse_num(&args, i, "--hold")?;
                 dsp.gate_hold_ms = v.clamp(0, 2000);
+                dsp_touched = true;
             }
             "--hpf" => {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--hpf")?;
                 dsp.hpf_cutoff_hz = v.clamp(0.0, 400.0);
+                dsp_touched = true;
             }
             "--strength" => {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--strength")?;
                 dsp.suppression_strength = v.clamp(0.0, 1.0);
+                dsp_touched = true;
             }
             "--gain" => {
                 i += 1;
                 let v: f32 = parse_num(&args, i, "--gain")?;
                 dsp.makeup_gain_db = v.clamp(-24.0, 24.0);
+                dsp_touched = true;
             }
-            "--no-gate" => dsp.gate_enabled = false,
-            "--bypass" => dsp.bypass = true,
+            "--no-gate" => {
+                dsp.gate_enabled = false;
+                dsp_touched = true;
+            }
+            "--bypass" => {
+                dsp.bypass = true;
+                dsp_touched = true;
+            }
             other => return Err(format!("Unknown argument: '{other}'. Use --help for usage.")),
         }
         i += 1;
@@ -218,13 +246,24 @@ pub fn parse_args() -> Result<Command, String> {
         (Some(_), None) | (None, Some(_)) => {
             Err("Both --wav-in and --wav-out must be provided together.".to_string())
         }
-        (None, None) => Ok(Command::RunLive {
-            input,
-            output,
-            auto_calibrate,
-            show_meter,
-            dsp,
-        }),
+        (None, None) => {
+            if force_tray || (no_args && !force_cli && crate::tray::launched_from_explorer()) {
+                Ok(Command::RunTray {
+                    input,
+                    output,
+                    dsp_override: if dsp_touched { Some(dsp) } else { None },
+                    hide_console: true,
+                })
+            } else {
+                Ok(Command::RunLive {
+                    input,
+                    output,
+                    auto_calibrate,
+                    show_meter,
+                    dsp,
+                })
+            }
+        }
     }
 }
 

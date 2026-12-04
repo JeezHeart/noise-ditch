@@ -1,4 +1,5 @@
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use nnnoiseless::DenoiseState;
 
@@ -8,6 +9,73 @@ const RNNOISE_SCALE: f32 = 32768.0;
 const INV_RNNOISE_SCALE: f32 = 1.0 / 32768.0;
 const EPSILON: f32 = 1e-10;
 const _: () = assert!(FRAME_SIZE == DenoiseState::FRAME_SIZE);
+
+/// Lock-free atomic control block allowing the System Tray UI to update DSP
+/// parameters on the fly with zero locks and zero audio stream restarts.
+pub struct LiveDspControl {
+    bypass: AtomicBool,
+    gate_enabled: AtomicBool,
+    strength_bits: AtomicU32,
+    gate_open_db_bits: AtomicU32,
+    gate_floor_db_bits: AtomicU32,
+    hysteresis_db: f32,
+}
+
+impl LiveDspControl {
+    pub fn from_config(cfg: &DspConfig) -> Self {
+        Self {
+            bypass: AtomicBool::new(cfg.bypass),
+            gate_enabled: AtomicBool::new(cfg.gate_enabled),
+            strength_bits: AtomicU32::new(cfg.suppression_strength.to_bits()),
+            gate_open_db_bits: AtomicU32::new(cfg.gate_open_db.to_bits()),
+            gate_floor_db_bits: AtomicU32::new(cfg.gate_floor_db.to_bits()),
+            hysteresis_db: cfg.gate_hysteresis_db.abs(),
+        }
+    }
+
+    pub fn is_bypass(&self) -> bool {
+        self.bypass.load(Ordering::Relaxed)
+    }
+
+    pub fn set_bypass(&self, bypass: bool) {
+        self.bypass.store(bypass, Ordering::Relaxed);
+    }
+
+    pub fn is_gate_enabled(&self) -> bool {
+        self.gate_enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_gate_enabled(&self, enabled: bool) {
+        self.gate_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn strength(&self) -> f32 {
+        f32::from_bits(self.strength_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_strength(&self, strength: f32) {
+        self.strength_bits
+            .store(strength.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn gate_open_db(&self) -> f32 {
+        f32::from_bits(self.gate_open_db_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_gate_open_db(&self, db: f32) {
+        self.gate_open_db_bits
+            .store(db.clamp(-80.0, -3.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn gate_floor_db(&self) -> f32 {
+        f32::from_bits(self.gate_floor_db_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_gate_floor_db(&self, db: f32) {
+        self.gate_floor_db_bits
+            .store(db.clamp(-96.0, 0.0).to_bits(), Ordering::Relaxed);
+    }
+}
 
 /// Per-frame telemetry (10 ms @ 48 kHz) used for the live meter and diagnostics.
 #[derive(Debug, Clone, Copy, Default)]
@@ -140,6 +208,13 @@ impl NearFieldGate {
         }
     }
 
+    pub fn update_params(&mut self, enabled: bool, open_db: f32, hysteresis_db: f32, floor_db: f32) {
+        self.enabled = enabled;
+        self.open_db = open_db;
+        self.close_db = open_db - hysteresis_db.abs();
+        self.floor_gain = db_to_linear(floor_db);
+    }
+
     /// Evaluates gate state on the incoming frame and applies the smoothed gain envelope
     /// to the 1-frame lookahead buffer (10 ms lookahead for zero clipped attacks).
     pub fn process_frame(
@@ -229,6 +304,18 @@ impl NoiseBlockerPipeline {
             rnn_out: [0.0; FRAME_SIZE],
             mixed: [0.0; FRAME_SIZE],
         }
+    }
+
+    /// Sync lock-free runtime parameters from the tray UI before processing the next frame.
+    pub fn sync_live_control(&mut self, ctrl: &LiveDspControl) {
+        self.cfg.bypass = ctrl.is_bypass();
+        self.cfg.suppression_strength = ctrl.strength();
+        self.gate.update_params(
+            ctrl.is_gate_enabled(),
+            ctrl.gate_open_db(),
+            ctrl.hysteresis_db,
+            ctrl.gate_floor_db(),
+        );
     }
 
     /// Process a single 480-sample (10 ms @ 48 kHz) mono frame in `[-1.0, 1.0]`.

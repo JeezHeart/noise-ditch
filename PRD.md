@@ -1,0 +1,90 @@
+# Product Requirements Document (PRD) — Open Noise Blocker (Noise Ditch)
+
+## 1. Executive Summary
+**Open Noise Blocker** (repository: `noise-ditch`) is an open-source, CPU-only, ultra-lightweight Windows noise cancellation application designed specifically for **BPO / call-center environments** using **Jabra Evolve 20 MS** headsets.
+
+It provides a **Krisp-style virtual microphone workflow** that removes background floor noise (HVAC, keyboards, mouse clicks, static) and suppresses nearby coworkers' voices between utterances—without requiring a GPU, Electron/WebView runtimes, or per-seat SaaS subscription fees.
+
+---
+
+## 2. Problem Statement
+BPO operations face three recurring audio pain points:
+1. **Background human chatter**: Agents sit 1–2 meters apart on open call-center floors, causing neighboring voices to bleed into customer calls.
+2. **High per-seat SaaS costs & heavy footprints**: Commercial noise-canceling apps (e.g., Krisp, NVIDIA Broadcast) either charge recurring per-agent licenses or require dedicated GPUs / heavy Electron runtimes that slow down low-spec BPO desktops running CRMs and softphones.
+3. **Headset audio quirks**: USB headsets such as the **Jabra Evolve 20 MS** frequently get unplugged during breaks, default to narrowband sample rates (`8 kHz`) or excessive Windows mic boost (`+6 dB`), and need a zero-friction, always-on solution for non-technical agents.
+
+---
+
+## 3. Target Users & Personas
+- **BPO Call-Center Agents (Primary Users)**: Non-technical Windows 10/11 users taking live VoIP calls for 8–12 hour shifts on Teams, Genesys Cloud, Five9, Avaya, or Zoom. Need a "set-and-forget" tray icon with one-click toggle and zero lag.
+- **BPO IT Administrators / Operations Leads**: Deploy software across dozens or hundreds of low-to-mid-spec workstations. Need tiny standalone executables, zero runtime dependencies, predictable CPU/RAM usage, and scriptable configuration.
+- **Open-Source Contributors**: Audio/Rust developers extending the DSP pipeline, tray UI, or Windows APO/SysVAD virtual audio layer.
+
+---
+
+## 4. Functional Requirements
+
+### FR-1: Real-Time Audio Capture & Virtual Mic Routing
+- Capture microphone audio via **Windows WASAPI** with automatic detection of **Jabra** headsets (and manual `--input` override).
+- Route cleaned audio to a virtual microphone sink (auto-detecting **VB-Cable `CABLE Input`** in Phase 1–2, with `--output` override) so any VoIP softphone can select **`CABLE Output`**.
+- **Feedback safety**: Never silently fall back to physical speakers if no virtual cable is present.
+- Automatically negotiate highest supported input sample rate and resample cleanly (`8 / 16 / 44.1 / 48 kHz` → `48 kHz` internal DSP → output rate).
+
+### FR-2: BPO-Tuned Noise Cancellation Pipeline
+- **High-Pass Filter (`85 Hz`)**: Remove AC hum, desk bumps, and boom-mic breath plosives.
+- **Neural Denoiser (`nnnoiseless` / RNNoise)**: Suppress keyboards, clicks, fans, and hiss in 10 ms frames with configurable wet/dry vocal blend (default `85%` for natural voice harmonics).
+- **BPO Near-Field Voice Gate**: Combine RNNoise VAD probability + close-mic RMS energy threshold + hysteresis (`6 dB`) + hold timer (`180 ms`) + 1-frame (`10 ms`) lookahead + smooth attack/release envelope to attenuate distant coworkers (`-36 dB` to `-60 dB`) without clipping word starts or endings.
+- **Soft Peak Limiter**: Prevent hard clipping into VoIP encoders.
+
+### FR-3: Ambient Floor Auto-Calibration
+- Provide a 3-second ambient calibration mode (`--calibrate`, `--auto-calibrate`, and one-click Tray **Auto-Calibrate Room Floor**) that measures post-HPF ambient floor (`p95 + 6 dB`) and automatically applies and saves an optimal gate threshold.
+
+### FR-4: Native Windows System Tray UI (Phase 2)
+- Launch directly into the **Windows System Tray** when double-clicked from Explorer (or via `--tray`) with no lingering console window.
+- Display live color-coded tray icon status (**Green** = Active, **Amber** = Paused/Calibrating, **Red** = Reconnecting).
+- Allow instant, lock-free live adjustments without restarting audio streams:
+  - Toggle Noise Cancellation (ON / Bypass)
+  - Toggle Near-Field BPO Gate (ON / OFF)
+  - Select Suppression Strength (`70%`, `85%`, `100%`)
+  - Select Gate Threshold (`-40`, `-34`, `-28`, `-24 dB`) and Closed Gate Floor (`-24`, `-36`, `-48`, `-60 dB`)
+  - Trigger live 3-second room calibration
+  - Toggle **Start with Windows** (`HKCU\...\Run`) and open settings folder
+
+### FR-5: Shift Resilience & Single-Instance Safety
+- **USB Hot-Plug Auto-Reconnect**: Automatically detect headset disconnection and reconnect seamlessly when plugged back in.
+- **Single-Instance Guard**: Prevent duplicate copies from feeding the virtual cable simultaneously via a per-session Windows mutex (`Local\OpenNoiseBlocker_SingleInstance`).
+- **Persistent Settings**: Automatically load and save preferences in `%APPDATA%\OpenNoiseBlocker\settings.ini`.
+
+### FR-6: Diagnostics & Offline Benchmarking
+- `--list`: Enumerate WASAPI input/output devices and supported sample rates.
+- `--meter`: Display real-time terminal meter (`IN`, `OUT`, `VAD`, `GATE`, `xrun`).
+- `--wav-in <IN> --wav-out <OUT>`: Offline WAV processing and Real-Time Factor (single-core CPU %) benchmarking.
+
+---
+
+## 5. Non-Functional Requirements
+| Requirement | Target |
+| :--- | :--- |
+| **CPU Usage** | < 2% of a single core on standard x86_64 office CPUs (measured: ~0.64%) |
+| **GPU Usage** | 0% (no GPU required) |
+| **RAM Usage** | < 32 MB at runtime |
+| **Binary Size** | < 3 MB single standalone Windows `.exe` |
+| **Added Latency** | < 60 ms end-to-end (20 ms DSP + 25 ms jitter buffer + ~10 ms OS packet) |
+| **Shift Stability** | 8–12 hours continuous operation with zero memory leaks and bounded clock drift (≤ 70 ms) |
+| **Zero Agent Runtime Deps** | Runs on clean Windows 10/11 64-bit PCs with VB-Cable installed (no Python, .NET, Electron, or VC++ redistributable) |
+
+---
+
+## 6. Out of Scope (Current Release — Planned for Phase 3)
+- Custom kernel-mode **SysVAD** virtual microphone driver (requires EV Code Signing + Microsoft WHQL attestation) or native **Windows APO** COM DLL directly on the Jabra endpoint.
+- Incoming call (far-end speaker) denoising.
+- Multi-speaker voice enrollment / target speaker extraction (neural speaker diarization).
+- macOS / Linux tray implementations.
+
+---
+
+## 7. Success Criteria
+1. Agents on a noisy BPO floor using **Jabra Evolve 20 MS** headsets report clear, natural voice quality with background chatter and keyboard noise suppressed.
+2. CPU utilization remains under 2% single-core during active calls with `0` steady-state audio dropouts (`xrun:0/0`).
+3. Unplugging and replugging the USB headset recovers audio automatically within ~2–3 seconds without agent intervention.
+4. All automated unit and integration tests pass with zero compiler warnings.

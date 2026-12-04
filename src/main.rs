@@ -2,6 +2,8 @@ mod audio;
 mod config;
 mod dsp;
 mod resample;
+mod settings;
+mod tray;
 mod wav;
 
 use std::process;
@@ -31,19 +33,40 @@ fn main() {
             output_path,
             dsp,
         } => wav::process_wav_file(&input_path, &output_path, dsp),
+        Command::RunTray {
+            input,
+            output,
+            dsp_override,
+            hide_console,
+        } => {
+            let saved = settings::load_settings();
+            tray::run_tray_app(saved, input, output, dsp_override, hide_console)
+        }
         Command::RunLive {
             input,
             output,
             auto_calibrate,
             show_meter,
             dsp,
-        } => audio::run_live_bridge(
-            input.as_deref(),
-            output.as_deref(),
-            auto_calibrate,
-            show_meter,
-            dsp,
-        ),
+        } => {
+            #[cfg(windows)]
+            let _guard = match tray::acquire_single_instance() {
+                Some(g) => g,
+                None => {
+                    eprintln!(
+                        "Error: Open Noise Blocker is already running (check your system tray or close the other window)."
+                    );
+                    process::exit(1);
+                }
+            };
+            audio::run_live_bridge(
+                input.as_deref(),
+                output.as_deref(),
+                auto_calibrate,
+                show_meter,
+                dsp,
+            )
+        }
     };
 
     if let Err(err) = result {

@@ -2,7 +2,7 @@
 
 Lightweight, CPU-only, open-source noise cancellation software built in pure Rust for call-center / BPO workstations using **Jabra Evolve 20 MS** headsets.
 
-Works like Krisp's virtual microphone workflow — **no GPU required**, **no Python/Electron runtime**, **~1.7 MB standalone `.exe`**, and **< 1% single-core CPU** (measured **0.64% single-core CPU** on a 48 kHz benchmark).
+Works like Krisp's virtual microphone workflow — **no GPU required**, **no Python/Electron runtime**, **~1.78 MB standalone `.exe`**, and **< 1% single-core CPU** (measured **0.64% single-core CPU** on a 48 kHz benchmark).
 
 ---
 
@@ -23,7 +23,7 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 | **CPU** | Any 64-bit x86_64 dual-core CPU (Intel Celeron / Core i3 / AMD Ryzen 3+) | Intel Core i3 / i5 or AMD Ryzen 3 / 5+ |
 | **GPU** | **None required** (100% CPU-based DSP + neural denoiser) | None required |
 | **RAM** | 32 MB free RAM (app uses ~10–15 MB at runtime) | 64 MB free RAM |
-| **Disk Space** | 5 MB free (`open-noise-blocker.exe` is ~1.7 MB) | 10 MB free |
+| **Disk Space** | 5 MB free (`open-noise-blocker.exe` is ~1.78 MB) | 10 MB free |
 | **Headset** | **Jabra Evolve 20 MS** (tested) or any USB / 3.5 mm close-talking boom-mic headset | Jabra Evolve 20 MS (USB, boom mic positioned ~2 cm from mouth corner) |
 
 ---
@@ -64,10 +64,16 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 3. Position the boom mic **~2 cm from the corner of your mouth** so your voice is much louder than neighboring agents.
 
 ### 3. Run Open Noise Blocker
-**Option A — Quickest (Default BPO settings):**
-Double-click `target\release\open-noise-blocker.exe` and minimize the console window while on calls. It automatically detects your **Jabra** mic and **`CABLE Input`**.
+**Option A — System Tray Mode (Recommended for daily BPO use):**
+Double-click `target\release\open-noise-blocker.exe` (or run `.\target\release\open-noise-blocker.exe --tray` from PowerShell).
+- Runs silently in the **Windows System Tray** (notification area near the clock) with no black console window:
+  - **Green icon**: Noise cancellation **Active**
+  - **Amber icon**: **Paused / Bypass** or calibrating
+  - **Red icon**: Waiting to **auto-reconnect** (e.g. if your Jabra USB headset is unplugged)
+- **Click or right-click the tray icon** to toggle Noise Cancellation, toggle Near-Field BPO Gate, switch Strength (`70% / 85% / 100%`), change Gate Threshold / Floor, run live **Auto-Calibrate Room Floor (3s)**, toggle **Start with Windows**, or **Quit**.
+- Settings are automatically saved to `%APPDATA%\OpenNoiseBlocker\settings.ini`, and a single-instance guard prevents accidentally launching duplicate copies.
 
-**Option B — Auto-Calibrate to Your Floor + Live Meter (Recommended for first test):**
+**Option B — Terminal Mode with Live Meter (For diagnostics & tuning):**
 Open PowerShell in the project folder and run:
 ```powershell
 .\target\release\open-noise-blocker.exe --auto-calibrate --meter
@@ -103,6 +109,8 @@ In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
 
 | Flag | Default | Purpose |
 | :--- | :--- | :--- |
+| `--tray` | auto on double-click | Run in the Windows System Tray with auto-reconnect & persistent settings |
+| `--cli` | auto in terminal | Force console mode even if launched from Windows Explorer |
 | `--list` | — | List Windows WASAPI input/output devices and supported sample rates |
 | `--calibrate [SEC]` | `3` | Measure ambient floor (stay silent) and suggest a `--threshold` value |
 | `--auto-calibrate` | off | Run 3-second calibration automatically before starting live bridge |
@@ -175,9 +183,11 @@ Output binary: `target\release\open-noise-blocker.exe`.
 ---
 
 ## Documentation
-- **[SYSTEMDESIGN.md](SYSTEMDESIGN.md)** — Full architecture diagram, concurrency & clock-drift model, DSP pipeline math, latency budget, and complete tech stack.
+- **[PRD.md](PRD.md)** — Product Requirements Document (personas, functional & non-functional requirements, scope, success criteria).
+- **[SYSTEMDESIGN.md](SYSTEMDESIGN.md)** — Architecture diagram, concurrency & clock-drift model, DSP pipeline math, latency budget, and complete tech stack.
+- **[DELIVERABLES.md](DELIVERABLES.md)** — Engineering deliverables tracker, verification evidence, and BPO rollout checklist.
 
 ## Roadmap
 - **Phase 1 (Complete)**: Pure-Rust WASAPI bridge + RNNoise + BPO Near-Field Gate + WAV benchmark & auto-calibration.
-- **Phase 2**: Lightweight native Windows System Tray UI (no Electron/GPU) with quick toggle, threshold slider, saved config, and auto-start.
-- **Phase 3**: Custom signed **SysVAD Virtual Microphone Driver** (`"OpenNoiseBlocker Mic"`) or **Windows APO** directly on the Jabra endpoint (zero VB-Cable dependency).
+- **Phase 2 (Complete)**: Native Win32 System Tray UI (zero Electron/GPU), lock-free live DSP toggles, USB headset hot-plug auto-reconnect, persistent `settings.ini`, single-instance guard, and "Start with Windows" registry toggle.
+- **Phase 3 (Next)**: Custom signed **SysVAD Virtual Microphone Driver** (`"OpenNoiseBlocker Mic"`) or **Windows APO** directly on the Jabra endpoint (zero VB-Cable dependency).
