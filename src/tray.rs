@@ -848,15 +848,20 @@ mod imp {
         nid
     }
 
-    /// Renders the Pandr mark in pink and white, with a badge for tray status.
+    /// Uses the banner's Pandr mark at the tray and dashboard drawing sizes.
     unsafe fn create_brand_icon(status: Option<(u8, u8, u8)>) -> HICON {
-        const SIZE: i32 = 32;
-        const MARK: &[u8; (SIZE * SIZE) as usize] = include_bytes!("tray-mark.alpha");
+        const TRAY: &[u8; 16 * 16 * 4] = include_bytes!("pandr-tray.bgra");
+        const DASHBOARD: &[u8; 40 * 40 * 4] = include_bytes!("pandr-dashboard.bgra");
+        let (size, brand): (i32, &[u8]) = if status.is_some() {
+            (16, TRAY)
+        } else {
+            (40, DASHBOARD)
+        };
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: SIZE,
-                biHeight: -SIZE, // top-down DIB
+                biWidth: size,
+                biHeight: -size, // top-down DIB
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
@@ -878,49 +883,27 @@ mod imp {
             return null_mut();
         }
 
-        let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (SIZE * SIZE * 4) as usize);
-        let cx = 15.5f32;
-        let cy = 15.5f32;
-        let radius = 14.0f32;
-
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let dx = x as f32 - cx;
-                let dy = y as f32 - cy;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let idx = ((y * SIZE + x) * 4) as usize;
-
-                if let Some((r, g, b)) = status {
-                    let badge_dist = (x as f32 - 24.5).hypot(y as f32 - 24.5);
-                    if badge_dist <= 6.0 {
-                        let badge = if badge_dist <= 4.5 { [b, g, r, 255] } else { [255; 4] };
-                        pixels[idx..idx + 4].copy_from_slice(&badge);
-                        continue;
-                    }
+        let pixels = std::slice::from_raw_parts_mut(bits_ptr.cast::<u8>(), brand.len());
+        pixels.copy_from_slice(brand);
+        if let Some((r, g, b)) = status {
+            for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+                let x = (index % size as usize) as f32;
+                let y = (index / size as usize) as f32;
+                let distance = (x - 12.5).hypot(y - 12.5);
+                let edge = (3.3 - distance).clamp(0.0, 1.0);
+                let center = (2.3 - distance).clamp(0.0, 1.0);
+                for (channel, fill) in pixel.iter_mut().zip([b, g, r, 255]) {
+                    *channel = (f32::from(*channel) * (1.0 - edge)
+                        + 255.0 * (edge - center)
+                        + f32::from(fill) * center)
+                        .round() as u8;
                 }
-
-                if dist > radius + 0.5 {
-                    pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
-                    continue;
-                }
-
-                let alpha = if dist <= radius - 0.5 {
-                    255u8
-                } else {
-                    (((radius + 0.5 - dist).clamp(0.0, 1.0)) * 255.0) as u8
-                };
-
-                let coverage = u16::from(MARK[idx / 4]);
-                let blend = |channel: u8| {
-                    let mixed = (u16::from(channel) * (255 - coverage) + 255 * coverage) / 255;
-                    (mixed * u16::from(alpha) / 255) as u8
-                };
-                pixels[idx..idx + 4].copy_from_slice(&[blend(149), blend(73), blend(207), alpha]);
             }
         }
 
-        let mask_bits = [0u8; (SIZE * SIZE / 8) as usize];
-        let hbm_mask: HBITMAP = CreateBitmap(SIZE, SIZE, 1, 1, mask_bits.as_ptr() as *const _);
+        // Monochrome bitmap rows are padded to a 16-bit boundary.
+        let mask_bits = [0u8; 40 * 6];
+        let hbm_mask: HBITMAP = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr().cast());
 
         let info = ICONINFO {
             fIcon: 1,
