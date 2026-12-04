@@ -29,11 +29,24 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$SourceDll = Join-Path $RepoRoot "target\release\noise_ditch_apo.dll"
-$SourceExe = Join-Path $RepoRoot "target\release\noise-ditch.exe"
 
-if (-not (Test-Path $SourceDll)) {
-    Write-Error "Built APO DLL not found at '$SourceDll'. Run 'cargo build --release --workspace' first."
+# Support both portable release ZIP layout and developer cargo target/release layout
+$DllCandidates = @(
+    (Join-Path $PSScriptRoot "noise_ditch_apo.dll"),
+    (Join-Path $RepoRoot "noise_ditch_apo.dll"),
+    (Join-Path $RepoRoot "target\release\noise_ditch_apo.dll")
+)
+$SourceDll = $DllCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+$ExeCandidates = @(
+    (Join-Path $PSScriptRoot "noise-ditch.exe"),
+    (Join-Path $RepoRoot "noise-ditch.exe"),
+    (Join-Path $RepoRoot "target\release\noise-ditch.exe")
+)
+$SourceExe = $ExeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if (-not $SourceDll) {
+    Write-Error "noise_ditch_apo.dll not found next to script or in target\release\. Build with 'cargo build --release --workspace' or extract the full release ZIP."
 }
 
 $InstallDir = "C:\Program Files\NoiseDitch"
@@ -137,7 +150,7 @@ if (Test-Path $InstalledDll) {
 }
 
 Copy-Item $SourceDll $InstalledDll -Force
-if (Test-Path $SourceExe) {
+if ($SourceExe -and (Test-Path $SourceExe)) {
     Copy-Item $SourceExe (Join-Path $InstallDir "noise-ditch.exe") -Force
 }
 
