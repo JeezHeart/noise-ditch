@@ -536,7 +536,9 @@ pub fn list_devices() -> Result<(), String> {
         if name == default_out {
             tags.push("DEFAULT");
         }
-        if lower.contains("cable input")
+        if lower.contains("noise ditch") || lower.contains("noise-ditch") {
+            tags.push("NOISE DITCH");
+        } else if lower.contains("cable input")
             || lower.contains("vb-audio")
             || lower.contains("virtual")
         {
@@ -678,7 +680,7 @@ pub fn run_live_bridge(
         cal_done,
     )?;
 
-    println!("=== Open Noise Blocker (Live WASAPI Bridge) ===");
+    println!("=== Noise Ditch (Live WASAPI Bridge) ===");
     println!(
         "  Input  : {} ({} Hz, {} ch, {:?})",
         session.in_name, session.in_rate, session.in_channels, session.in_format
@@ -824,22 +826,38 @@ fn select_output_device(host: &cpal::Host, filter: Option<&str>) -> Result<Devic
         ));
     }
 
-    let virtual_hints = ["cable input", "vb-audio", "virtual audio", "voicemeeter"];
+    let virtual_hints = [
+        "noise ditch",
+        "noise-ditch",
+        "cable input",
+        "vb-audio",
+        "virtual audio",
+        "voicemeeter",
+    ];
     if let Ok(devices) = host.output_devices() {
-        for dev in devices {
-            if let Ok(name) = dev.name() {
-                let lower = name.to_lowercase();
-                if virtual_hints.iter().any(|h| lower.contains(h)) {
-                    return Ok(dev);
+        let all: Vec<Device> = devices.collect();
+        for hint in &virtual_hints {
+            for dev in &all {
+                if let Ok(name) = dev.name() {
+                    if name.to_lowercase().contains(hint) {
+                        // Re-fetch matching device by name via host to take ownership cleanly
+                        if let Ok(mut iter) = host.output_devices() {
+                            if let Some(found) =
+                                iter.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
+                            {
+                                return Ok(found);
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     Err(
-        "No virtual audio cable output detected (e.g. VB-Cable 'CABLE Input').\n\
-         Install VB-Cable (https://vb-audio.com/Cable/) so softphones can select 'CABLE Output',\n\
-         or specify an explicit output device with `--output <NAME>` (run `--list` to inspect devices).\n\
+        "No Noise Ditch / virtual audio cable output detected.\n\
+         Install VB-Cable (https://vb-audio.com/Cable/) and optionally run scripts/setup-sound-names.ps1\n\
+         to rename it to 'Noise Ditch', or pass `--output <NAME>` (run `--list` to inspect devices).\n\
          You can also test offline right now using `--wav-in raw.wav --wav-out clean.wav`."
             .to_string(),
     )

@@ -164,12 +164,12 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 
 ## 8. Evolution Architecture (Phase 2 & Phase 3)
 
-### Phase 2 (Implemented) — Native Windows System Tray App (Zero Electron/GPU)
-- Pure Win32 tray icon (`Shell_NotifyIconW` + GDI programmatic 32×32 status icons in `src/tray.rs`) compiled into the same **1.78 MB** standalone `.exe`.
-- Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\OpenNoiseBlocker\settings.ini` (`src/settings.rs`).
-- Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run`), and a `Local\OpenNoiseBlocker_SingleInstance` Win32 mutex preventing duplicate copies.
+### Phase 2 (Implemented) — Native Windows System Tray App (`noise-ditch.exe`, Zero Electron/GPU)
+- Pure Win32 tray icon (`Shell_NotifyIconW` + GDI programmatic 32×32 status icons in `src/tray.rs`) compiled into the same **1.78 MB** standalone `noise-ditch.exe`.
+- Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
+- Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
 
-### Phase 3 — Eliminating the VB-Cable Dependency
+### Phase 3 (Scaffolded in `driver/`) — Eliminating the VB-Cable Dependency
 Two clean enterprise paths exist once DSP quality is validated across the BPO floor:
 
 1. **Option A: Windows Audio Processing Object (APO) — *Lowest Deployment Friction***
@@ -226,5 +226,5 @@ Two clean enterprise paths exist once DSP quality is validated across the BPO fl
 
 ## 10. Repository Governance & Related Docs
 - **Protected Branch (`main`)**: Requires Pull Requests with **2 approving reviews** and dismisses stale approvals on new commits (`cargo test` and `cargo build --release` must pass with 0 warnings before review).
-- **Related Docs**: [README.md](README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md)
+- **Related Docs**: [README.md](README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md) · [driver/README.md](driver/README.md)
 

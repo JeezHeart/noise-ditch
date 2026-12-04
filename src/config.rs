@@ -83,10 +83,10 @@ pub enum Command {
 pub fn print_usage() {
     println!(
         "\
-Open Noise Blocker v{} — Lightweight CPU-only BPO noise cancellation (Jabra Evolve 20 MS)
+Noise Ditch v{} — Lightweight CPU-only BPO noise cancellation (Jabra Evolve 20 MS)
 
 USAGE:
-  open-noise-blocker [OPTIONS]
+  noise-ditch [OPTIONS]
 
 MODES:
   --tray                        Run in the Windows System Tray (default when double-clicked)
@@ -99,7 +99,7 @@ MODES:
 
 DEVICE OPTIONS:
   -i, --input <NAME>            Input mic substring (default: auto-detect 'Jabra', else system default)
-  -o, --output <NAME>           Output device substring (default: auto-detect 'CABLE Input' / 'Virtual')
+  -o, --output <NAME>           Output device substring (default: auto-detect 'Noise Ditch' / 'CABLE Input')
   --auto-calibrate              Run a 3s noise-floor calibration before starting the live bridge
   --meter                       Display a lightweight live level / VAD / gate meter in the terminal
 

@@ -54,7 +54,7 @@ fn main() {
                 Some(g) => g,
                 None => {
                     eprintln!(
-                        "Error: Open Noise Blocker is already running (check your system tray or close the other window)."
+                        "Error: Noise Ditch is already running (check your system tray or close the other window)."
                     );
                     process::exit(1);
                 }

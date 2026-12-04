@@ -14,13 +14,15 @@ This document tracks all engineering, documentation, verification, and release d
 | **D4** | Native Win32 System Tray UI (Programmatic Color Status Icons, Live Preset Menus, Live 3s Calibration, Start-with-Windows Registry Toggle, Single-Instance Mutex) | `src/tray.rs` | Complete |
 | **D5** | Persistent User Configuration (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | `src/settings.rs` | Complete |
 | **D6** | Zero-Dependency CLI Parser, Device Listing, Live Terminal Meter & Offline WAV Benchmark Tool | `src/config.rs`, `src/wav.rs`, `src/main.rs` | Complete |
-| **D7** | Standalone Optimized Windows x64 Release Binary (`1.78 MB`, CPU-only, Zero GPU/Runtime Deps) | `target/release/open-noise-blocker.exe` | Complete |
+| **D7** | Standalone Optimized Windows x64 Release Binary (`noise-ditch.exe`, `1.78 MB`, CPU-only, Zero GPU/Runtime Deps) | `target/release/noise-ditch.exe` | Complete |
 | **D8** | Automated Unit & Integration Test Suite (8 tests covering DSP, resampling, WAV round-trip, and settings persistence) | `cargo test` (`8 passed, 0 failed`) | Complete |
 | **D9** | Product Requirements Document (PRD) | `PRD.md` | Complete |
 | **D10** | System Design & Full Tech Stack Specification | `SYSTEMDESIGN.md` | Complete |
 | **D11** | User & IT Setup Guide (OS/Hardware Requirements, Step-by-Step Run, Tuning & Troubleshooting) | `README.md` | Complete |
 | **D12** | Deliverables & Acceptance Checklist | `DELIVERABLES.md` | Complete |
 | **D13** | GitHub Repository Publishing & Branch Protection (2 PR Approvals Required on `main`) | `JeezHeart/noise-ditch` (`main`) | Complete |
+| **D14** | 1-Click Windows Sound Endpoint Branding Script (`CABLE Input` → `Noise Ditch`, `CABLE Output` → `Noise Ditch Microphone`) | `scripts/setup-sound-names.ps1` | Complete |
+| **D15** | Phase 3 Custom Windows SysVAD Virtual Audio Driver Scaffold (`NoiseDitchVAD.inf`, shared IOCTL protocol & WDK/WHQL guide) | `driver/` | Scaffolded |
 
 ---
 

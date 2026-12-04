@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::DspConfig;
 
-/// Persistent user preferences stored in `%APPDATA%\OpenNoiseBlocker\settings.ini`.
+/// Persistent user preferences stored in `%APPDATA%\NoiseDitch\settings.ini`.
 #[derive(Debug, Clone)]
 pub struct SavedSettings {
     pub input_device: Option<String>,
@@ -23,9 +23,9 @@ impl Default for SavedSettings {
 
 pub fn config_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
-        PathBuf::from(appdata).join("OpenNoiseBlocker")
+        PathBuf::from(appdata).join("NoiseDitch")
     } else if let Ok(home) = std::env::var("USERPROFILE") {
-        PathBuf::from(home).join(".open-noise-blocker")
+        PathBuf::from(home).join(".noise-ditch")
     } else {
         PathBuf::from(".")
     }
@@ -36,7 +36,19 @@ pub fn settings_path() -> PathBuf {
 }
 
 pub fn load_settings() -> SavedSettings {
-    load_from_path(&settings_path()).unwrap_or_default()
+    if let Ok(s) = load_from_path(&settings_path()) {
+        return s;
+    }
+    // Seamless fallback migration from v0.1 OpenNoiseBlocker folder if present
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let legacy = PathBuf::from(appdata)
+            .join("OpenNoiseBlocker")
+            .join("settings.ini");
+        if let Ok(s) = load_from_path(&legacy) {
+            return s;
+        }
+    }
+    SavedSettings::default()
 }
 
 pub fn save_settings(settings: &SavedSettings) -> Result<(), String> {
@@ -117,7 +129,7 @@ pub fn load_from_path(path: &Path) -> Result<SavedSettings, String> {
 
 pub fn save_to_path(path: &Path, s: &SavedSettings) -> Result<(), String> {
     let content = format!(
-        "# Open Noise Blocker — Persistent Settings\n\
+        "# Noise Ditch — Persistent Settings\n\
          input_device={}\n\
          output_device={}\n\
          bypass={}\n\

@@ -1,8 +1,8 @@
 [package]
-name = "open-noise-blocker"
-version = "0.1.0"
+name = "noise-ditch"
+version = "0.2.0"
 edition = "2021"
-description = "Lightweight, CPU-only open-source noise cancellation for BPO headsets (Jabra Evolve 20 MS)"
+description = "Noise Ditch — Lightweight, CPU-only open-source noise cancellation for BPO headsets"
 license = "MIT OR Apache-2.0"
 
 [dependencies]

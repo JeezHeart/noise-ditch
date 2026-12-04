@@ -65,7 +65,7 @@ mod imp {
     const CMD_QUIT: usize = 1099;
 
     const REG_RUN_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const REG_VALUE_NAME: &str = "OpenNoiseBlocker";
+    const REG_VALUE_NAME: &str = "NoiseDitch";
 
     pub struct SingleInstanceGuard(HANDLE);
 
@@ -81,7 +81,7 @@ mod imp {
 
     /// Acquires a per-session named mutex so agents cannot accidentally run two bridges at once.
     pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
-        let name = to_wide("Local\\OpenNoiseBlocker_SingleInstance");
+        let name = to_wide("Local\\NoiseDitch_SingleInstance");
         unsafe {
             let handle = CreateMutexW(null(), 1, name.as_ptr());
             if handle.is_null() {
@@ -104,9 +104,9 @@ mod imp {
     }
 
     pub fn show_already_running_notice() {
-        let title = to_wide("Open Noise Blocker");
+        let title = to_wide("Noise Ditch");
         let body = to_wide(
-            "Open Noise Blocker is already running.\nCheck the system tray icon near the clock.",
+            "Noise Ditch is already running.\nCheck the system tray icon near the clock.",
         );
         unsafe {
             MessageBoxW(
@@ -151,7 +151,7 @@ mod imp {
             if hide_console {
                 show_already_running_notice();
             } else {
-                eprintln!("Open Noise Blocker is already running (check your system tray).");
+                eprintln!("Noise Ditch is already running (check your system tray).");
             }
             return Ok(());
         };
@@ -182,7 +182,7 @@ mod imp {
 
         unsafe {
             let hinstance = GetModuleHandleW(null());
-            let class_name = to_wide("OpenNoiseBlockerTrayClass");
+            let class_name = to_wide("NoiseDitchTrayClass");
 
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wnd_proc),
@@ -192,7 +192,7 @@ mod imp {
             };
             RegisterClassW(&wc);
 
-            let title = to_wide("Open Noise Blocker");
+            let title = to_wide("Noise Ditch");
             let hwnd = CreateWindowExW(
                 0,
                 class_name.as_ptr(),
@@ -217,7 +217,7 @@ mod imp {
             let icon_paused = create_status_icon(245, 158, 11); // Amber
             let icon_reconnecting = create_status_icon(239, 68, 68); // Coral Red
 
-            let initial_tip = "Open Noise Blocker — Starting...".to_string();
+            let initial_tip = "Noise Ditch — Starting...".to_string();
             add_tray_icon(hwnd, icon_active, &initial_tip);
 
             TRAY_STATE.with(|slot| {
@@ -315,25 +315,25 @@ mod imp {
             let (kind, tip) = if calibrating {
                 (
                     IconKind::Paused,
-                    "Open Noise Blocker — Calibrating room noise (stay silent 3s)...".to_string(),
+                    "Noise Ditch — Calibrating room noise (stay silent 3s)...".to_string(),
                 )
             } else {
                 match bridge_state {
                     BridgeState::Running if bypass => (
                         IconKind::Paused,
-                        format!("Open Noise Blocker — PAUSED ({})", state.supervisor.status_text()),
+                        format!("Noise Ditch — PAUSED ({})", state.supervisor.status_text()),
                     ),
                     BridgeState::Running => (
                         IconKind::Active,
                         format!(
-                            "Open Noise Blocker — ACTIVE ({:.0}%, gate {:.0} dB)",
+                            "Noise Ditch — ACTIVE ({:.0}%, gate {:.0} dB)",
                             state.supervisor.live_ctrl().strength() * 100.0,
                             state.supervisor.live_ctrl().gate_open_db()
                         ),
                     ),
                     BridgeState::Connecting | BridgeState::Reconnecting => (
                         IconKind::Reconnecting,
-                        format!("Open Noise Blocker — {}", state.supervisor.status_text()),
+                        format!("Noise Ditch — {}", state.supervisor.status_text()),
                     ),
                 }
             };
