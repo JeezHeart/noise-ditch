@@ -56,9 +56,13 @@ $BackupFile = Join-Path $ProgramDataDir "apo-backup.json"
 $SettingsFile = Join-Path $ProgramDataDir "settings.ini"
 
 $ApoClsid = "{7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}"
-$PkeySfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"       # PKEY_FX_StreamEffectClsid
-$PkeySfxModes = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},5"       # PKEY_SFX_ProcessingModes_Supported_For_Streaming
-$PkeyDisableSysFx = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"   # PKEY_AudioEndpoint_Disable_SysFx
+$PkeyFxAssoc = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},0"         # PKEY_FX_Association
+$PkeySfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"        # PKEY_FX_StreamEffectClsid (legacy single SFX)
+$PkeyCompSfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13"   # PKEY_CompositeFX_StreamEffectClsid (Win10/11 Composite SFX)
+$PkeyCompMfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14"   # PKEY_CompositeFX_ModeEffectClsid
+$PkeySfxModes = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},5"        # PKEY_SFX_ProcessingModes_Supported_For_Streaming
+$PkeyMfxModes = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},6"        # PKEY_MFX_ProcessingModes_Supported_For_Streaming
+$PkeyDisableSysFx = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"    # PKEY_AudioEndpoint_Disable_SysFx
 $PkeyDeviceDesc = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"
 $PkeyIfaceName = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"
 $PkeyUsbContainerName = "{b3f8fa53-0004-438e-9003-51a46e139bfc},26" # Intel SST USB offload friendly name
@@ -154,9 +158,9 @@ if ($SourceExe -and (Test-Path $SourceExe)) {
     Copy-Item $SourceExe (Join-Path $InstallDir "noise-ditch.exe") -Force
 }
 
-# Ensure LOCAL SERVICE (audiodg.exe) can load the DLL and read settings.ini
+# Ensure LOCAL SERVICE (audiodg.exe) can load the DLL and read/write ProgramData status log
 & icacls $InstallDir /grant "NT AUTHORITY\LOCAL SERVICE:(OI)(CI)RX" /T /Q | Out-Null
-& icacls $ProgramDataDir /grant "NT AUTHORITY\LOCAL SERVICE:(OI)(CI)R" /grant "BUILTIN\Users:(OI)(CI)M" /T /Q | Out-Null
+& icacls $ProgramDataDir /grant "NT AUTHORITY\LOCAL SERVICE:(OI)(CI)M" /grant "BUILTIN\Users:(OI)(CI)M" /T /Q | Out-Null
 
 if (-not (Test-Path $SettingsFile)) {
     @"
@@ -217,8 +221,9 @@ if ($matched.Count -eq 0) {
     exit 1
 }
 
-# 5. Back up existing FxProperties and attach Noise Ditch Capture APO
+# 5. Back up existing FxProperties (only if no backup exists yet!) and attach Noise Ditch Capture APO
 $backups = @()
+$hasExistingBackup = Test-Path $BackupFile
 foreach ($ep in $matched) {
     Write-Host "Attaching Noise Ditch APO to: $($ep.FullName) [$($ep.Guid)]" -ForegroundColor Green
 
@@ -229,20 +234,36 @@ foreach ($ep in $matched) {
     [RegOwnership]::GrantAdminsFullControl($ep.FxSubKey)
 
     $existing = Get-ItemProperty -Path $ep.FxPath -ErrorAction SilentlyContinue
-    $backups += [PSCustomObject]@{
-        Guid             = $ep.Guid
-        FullName         = $ep.FullName
-        PrevSfxClsid     = $existing.$PkeySfxClsid
-        PrevSfxModes     = $existing.$PkeySfxModes
-        PrevDisableSysFx = $existing.$PkeyDisableSysFx
+    if (-not $hasExistingBackup) {
+        $backups += [PSCustomObject]@{
+            Guid             = $ep.Guid
+            FullName         = $ep.FullName
+            PrevFxAssoc      = $existing.$PkeyFxAssoc
+            PrevSfxClsid     = $existing.$PkeySfxClsid
+            PrevCompSfxClsid = $existing.$PkeyCompSfxClsid
+            PrevCompMfxClsid = $existing.$PkeyCompMfxClsid
+            PrevSfxModes     = $existing.$PkeySfxModes
+            PrevMfxModes     = $existing.$PkeyMfxModes
+            PrevDisableSysFx = $existing.$PkeyDisableSysFx
+        }
     }
 
-    Set-ItemProperty -Path $ep.FxPath -Name $PkeySfxClsid -Value $ApoClsid -Type String
+    # Always set PKEY_FX_Association = {00000000-0000-0000-0000-000000000000}
+    Set-ItemProperty -Path $ep.FxPath -Name $PkeyFxAssoc -Value "{00000000-0000-0000-0000-000000000000}" -Type String
+
+    # Attach ONLY Noise Ditch Composite SFX (,13) and remove OEM MFX (,14) so OEM laptop effects
+    # (e.g. Realtek/VocaEffectPack) cannot fail or double-process the Jabra USB microphone.
+    Remove-ItemProperty -Path $ep.FxPath -Name $PkeySfxClsid -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $ep.FxPath -Name $PkeyCompMfxClsid -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $ep.FxPath -Name $PkeyMfxModes -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $ep.FxPath -Name $PkeyCompSfxClsid -Value @($ApoClsid) -Type MultiString
     Set-ItemProperty -Path $ep.FxPath -Name $PkeySfxModes -Value $SupportedModes -Type MultiString
     Set-ItemProperty -Path $ep.FxPath -Name $PkeyDisableSysFx -Value 0 -Type DWord
 }
 
-$backups | ConvertTo-Json -Depth 4 | Set-Content -Path $BackupFile -Encoding UTF8
+if (-not $hasExistingBackup) {
+    $backups | ConvertTo-Json -Depth 4 | Set-Content -Path $BackupFile -Encoding UTF8
+}
 
 # 6. Restart Windows Audio service so audiodg.exe loads the APO immediately (no reboot needed!)
 Write-Host "Restarting Windows Audio service..." -ForegroundColor Cyan

@@ -49,8 +49,8 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 
 ## How to Run (Step-by-Step)
 
-### Option 1 (Recommended — Zero VB-Cable, 1-Click Windows APO Install)
-Attaches **`noise_ditch_apo.dll`** directly onto your **Jabra Evolve 20 MS** microphone inside Windows Audio Engine (`audiodg.exe`) — **no VB-Cable download, no reboot, $0 licensing, and agents never have to switch mics in Teams/Five9/Genesys**.
+### Option 1 (Experimental / WIP — Zero VB-Cable Windows APO)
+> **Status:** Currently under active debugging on Windows 11 Intel SST laptops (`audiodg.exe` loads `noise_ditch_apo.dll` through `Initialize: OK`, then hits `0x80040154` on Intel SST endpoints). **Use Option 2 (System Tray + VB-Cable) below for production/Aircall testing today.**
 
 1. Plug in your **Jabra Evolve 20 MS** headset.
 2. Open PowerShell **as Administrator** in the project folder and run:
@@ -74,8 +74,8 @@ Attaches **`noise_ditch_apo.dll`** directly onto your **Jabra Evolve 20 MS** mic
 
 ---
 
-### Option 2 (Alternative — System Tray App + VB-Cable Virtual Mic)
-Use this mode if you prefer a live tray icon with instant hot-toggles and a separate **`Noise Ditch Microphone`** virtual device.
+### Option 2 (Recommended & Live-Verified — System Tray App + VB-Cable Virtual Mic)
+Live-verified on Windows 11 + **Jabra Evolve 20 MS** + **Aircall / Teams / Five9 / Genesys / Zoom** (`~0.64%` single-core CPU, 0% GPU, instant ON/OFF tray controls, USB hot-plug auto-reconnect).
 
 #### 1. One-Time Virtual Cable Setup & Sound Settings Branding
 1. Download **`VBCABLE_Driver_Pack46.zip`** from [vb-audio.com/Cable](https://vb-audio.com/Cable/).

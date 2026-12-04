@@ -119,6 +119,12 @@ pub const IID_IAUDIO_SYSTEM_EFFECTS2: GUID = GUID::from_values(
     0x44CE,
     [0x9E, 0x0E, 0x4D, 0x89, 0xAF, 0xBF, 0xFF, 0x56],
 );
+pub const IID_IAUDIO_SYSTEM_EFFECTS3: GUID = GUID::from_values(
+    0xC58B_31CD,
+    0xFC6A,
+    0x4255,
+    [0xBC, 0x1F, 0xAD, 0x29, 0xBB, 0x0A, 0x4A, 0x17],
+);
 pub const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID = GUID::from_values(
     0x0000_0003,
     0x0000,
@@ -274,7 +280,7 @@ pub struct IAudioProcessingObjectRTVtbl {
 }
 
 #[repr(C)]
-pub struct IAudioSystemEffects2Vtbl {
+pub struct IAudioSystemEffects3Vtbl {
     pub QueryInterface:
         unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
     pub AddRef: unsafe extern "system" fn(*mut c_void) -> u32,
@@ -285,6 +291,13 @@ pub struct IAudioSystemEffects2Vtbl {
         *mut u32,
         *mut c_void,
     ) -> HRESULT,
+    pub GetControllableSystemEffectsList: unsafe extern "system" fn(
+        *mut c_void,
+        *mut *mut c_void,
+        *mut u32,
+        *mut c_void,
+    ) -> HRESULT,
+    pub SetAudioSystemEffectState: unsafe extern "system" fn(*mut c_void, GUID, u32) -> HRESULT,
 }
 
 /// Validates that an `IAudioMediaType` is 32-bit IEEE float PCM (1..=8 ch, 8..=192 kHz)

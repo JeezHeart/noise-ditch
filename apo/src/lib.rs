@@ -32,10 +32,10 @@ use crate::com_types::{
     BUFFER_SILENT, BUFFER_VALID, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION,
     CLSID_NOISE_DITCH_APO, E_INVALIDARG, E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER, GUID, HRESULT,
     IAudioMediaType, IAudioProcessingObjectConfigurationVtbl, IAudioProcessingObjectRTVtbl,
-    IAudioProcessingObjectVtbl, IAudioSystemEffects2Vtbl, IClassFactoryVtbl,
+    IAudioProcessingObjectVtbl, IAudioSystemEffects3Vtbl, IClassFactoryVtbl,
     IID_IAUDIO_PROCESSING_OBJECT, IID_IAUDIO_PROCESSING_OBJECT_CONFIGURATION,
     IID_IAUDIO_PROCESSING_OBJECT_RT, IID_IAUDIO_SYSTEM_EFFECTS, IID_IAUDIO_SYSTEM_EFFECTS2,
-    IID_ICLASS_FACTORY, IID_IUNKNOWN, S_FALSE, S_OK,
+    IID_IAUDIO_SYSTEM_EFFECTS3, IID_ICLASS_FACTORY, IID_IUNKNOWN, S_FALSE, S_OK,
 };
 
 #[cfg(windows)]
@@ -50,6 +50,20 @@ const DLL_PROCESS_ATTACH: u32 = 1;
 static DLL_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static LIVE_OBJECTS: AtomicU32 = AtomicU32::new(0);
 static SERVER_LOCKS: AtomicU32 = AtomicU32::new(0);
+static FIRST_PROCESS_LOGGED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Appends one lifecycle line to `C:\ProgramData\NoiseDitch\apo-status.log`
+/// (only called on setup/teardown/first-frame — NEVER per-frame on the real-time path).
+fn log_lifecycle(msg: &str) {
+    use std::io::Write;
+    let path = std::env::var("ProgramData")
+        .map(|pd| std::path::PathBuf::from(pd).join("NoiseDitch").join("apo-status.log"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("C:\\ProgramData\\NoiseDitch\\apo-status.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
 
 /// Internal pre-allocated DSP state owned by one `NoiseDitchApoCom` instance.
 struct ApoCore {
@@ -241,7 +255,7 @@ struct NoiseDitchApoCom {
     vtable_apo: *const IAudioProcessingObjectVtbl,
     vtable_cfg: *const IAudioProcessingObjectConfigurationVtbl,
     vtable_rt: *const IAudioProcessingObjectRTVtbl,
-    vtable_fx: *const IAudioSystemEffects2Vtbl,
+    vtable_fx: *const IAudioSystemEffects3Vtbl,
     outer_unk: *mut c_void, // Non-owning pointer to outer aggregator's IUnknown (null if standalone)
     ref_count: AtomicU32,
     inner: UnsafeCell<ApoCore>,
@@ -304,12 +318,33 @@ impl NoiseDitchApoCom {
             core::ptr::addr_of_mut!((*obj).vtable_cfg) as *mut c_void
         } else if iid == IID_IAUDIO_PROCESSING_OBJECT_RT {
             core::ptr::addr_of_mut!((*obj).vtable_rt) as *mut c_void
-        } else if iid == IID_IAUDIO_SYSTEM_EFFECTS || iid == IID_IAUDIO_SYSTEM_EFFECTS2 {
+        } else if iid == IID_IAUDIO_SYSTEM_EFFECTS
+            || iid == IID_IAUDIO_SYSTEM_EFFECTS2
+            || iid == IID_IAUDIO_SYSTEM_EFFECTS3
+        {
             core::ptr::addr_of_mut!((*obj).vtable_fx) as *mut c_void
         } else {
+            log_lifecycle(&format!(
+                "nd_QI MISS: {:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                iid.data1,
+                iid.data2,
+                iid.data3,
+                iid.data4[0],
+                iid.data4[1],
+                iid.data4[2],
+                iid.data4[3],
+                iid.data4[4],
+                iid.data4[5],
+                iid.data4[6],
+                iid.data4[7]
+            ));
             return E_NOINTERFACE;
         };
 
+        log_lifecycle(&format!(
+            "nd_QI HIT:  {:08X}-{:04X}-{:04X}",
+            iid.data1, iid.data2, iid.data3
+        ));
         Self::nd_add_ref(obj);
         *ppv = ptr;
         S_OK
@@ -481,6 +516,7 @@ unsafe extern "system" fn apo_get_reg_props(
 
     mem.write(props);
     *pp_props = mem;
+    log_lifecycle("GetRegistrationProperties: OK");
     S_OK
 }
 
@@ -492,6 +528,7 @@ unsafe extern "system" fn apo_initialize(
     let obj = NoiseDitchApoCom::from_apo(this);
     let _ = catch_unwind(AssertUnwindSafe(|| {
         (*(*obj).inner.get()).dsp_cfg = load_apo_settings().dsp;
+        log_lifecycle("Initialize: OK");
     }));
     S_OK
 }
@@ -508,18 +545,28 @@ unsafe extern "system" fn apo_is_format_supported(
     *pp_supported = null_mut();
 
     let Some((req_rate, req_ch)) = inspect_float_media_type(p_requested) else {
+        log_lifecycle("IsFormatSupported: rejected non-float requested format");
         return APOERR_FORMAT_NOT_SUPPORTED;
     };
 
     if !p_opposite.is_null() {
-        let Some((opp_rate, opp_ch)) = inspect_float_media_type(p_opposite) else {
-            return APOERR_FORMAT_NOT_SUPPORTED;
+        // Opposite side may be float or integer PCM; validate rate/channels match.
+        let opp_wfx = if !(*p_opposite).vtbl.is_null() {
+            ((*(*p_opposite).vtbl).GetAudioFormat)(p_opposite as *mut c_void)
+        } else {
+            core::ptr::null()
         };
-        if req_rate != opp_rate || req_ch != opp_ch {
-            // Suggest matching the opposite side's float format
-            ((*(*p_opposite).vtbl).AddRef)(p_opposite as *mut c_void);
-            *pp_supported = p_opposite;
-            return S_FALSE;
+        if !opp_wfx.is_null() {
+            let opp_rate = (*opp_wfx).nSamplesPerSec;
+            let opp_ch = (*opp_wfx).nChannels as usize;
+            if req_rate != opp_rate || req_ch != opp_ch {
+                if inspect_float_media_type(p_opposite).is_some() {
+                    ((*(*p_opposite).vtbl).AddRef)(p_opposite as *mut c_void);
+                    *pp_supported = p_opposite;
+                    return S_FALSE;
+                }
+                return APOERR_FORMAT_NOT_SUPPORTED;
+            }
         }
     }
 
@@ -576,6 +623,10 @@ unsafe extern "system" fn cfg_lock_for_process(
     let max_frames = in_desc.u32MaxFrameCount.max(out_desc.u32MaxFrameCount) as usize;
     let res = catch_unwind(AssertUnwindSafe(|| {
         core.lock(in_rate, in_ch, max_frames);
+        FIRST_PROCESS_LOGGED.store(false, Ordering::Relaxed);
+        log_lifecycle(&format!(
+            "LockForProcess: OK ({in_rate} Hz, {in_ch} ch, max_frames={max_frames})"
+        ));
     }));
     if res.is_ok() { S_OK } else { E_INVALIDARG }
 }
@@ -630,6 +681,9 @@ unsafe extern "system" fn rt_apo_process(
 
         core.process_realtime(in_slice, out_slice, frames, in_silent);
         out_prop.u32BufferFlags = BUFFER_VALID;
+        if !FIRST_PROCESS_LOGGED.swap(true, Ordering::Relaxed) {
+            log_lifecycle(&format!("APOProcess: ACTIVE (first callback {frames} frames)"));
+        }
     }));
 }
 
@@ -641,7 +695,7 @@ unsafe extern "system" fn rt_calc_output_frames(_this: *mut c_void, input_frame_
     input_frame_count
 }
 
-// --- IAudioSystemEffects2 methods ---
+// --- IAudioSystemEffects2 / IAudioSystemEffects3 methods ---
 
 unsafe extern "system" fn fx_get_effects_list(
     _this: *mut c_void,
@@ -654,6 +708,31 @@ unsafe extern "system" fn fx_get_effects_list(
     }
     *pp_effects_ids = null_mut();
     *pc_effects = 0;
+    log_lifecycle("GetEffectsList: OK (0)");
+    S_OK
+}
+
+unsafe extern "system" fn fx_get_controllable_effects_list(
+    _this: *mut c_void,
+    pp_effects: *mut *mut c_void,
+    pc_effects: *mut u32,
+    _event: *mut c_void,
+) -> HRESULT {
+    if pp_effects.is_null() || pc_effects.is_null() {
+        return E_POINTER;
+    }
+    *pp_effects = null_mut();
+    *pc_effects = 0;
+    log_lifecycle("GetControllableSystemEffectsList: OK (0)");
+    S_OK
+}
+
+unsafe extern "system" fn fx_set_effect_state(
+    _this: *mut c_void,
+    _effect_id: GUID,
+    _state: u32,
+) -> HRESULT {
+    log_lifecycle("SetAudioSystemEffectState: OK");
     S_OK
 }
 
@@ -689,11 +768,13 @@ static RT_VTBL: IAudioProcessingObjectRTVtbl = IAudioProcessingObjectRTVtbl {
     CalcOutputFrames: rt_calc_output_frames,
 };
 
-static FX_VTBL: IAudioSystemEffects2Vtbl = IAudioSystemEffects2Vtbl {
+static FX_VTBL: IAudioSystemEffects3Vtbl = IAudioSystemEffects3Vtbl {
     QueryInterface: fx_qi,
     AddRef: fx_addref,
     Release: fx_release,
     GetEffectsList: fx_get_effects_list,
+    GetControllableSystemEffectsList: fx_get_controllable_effects_list,
+    SetAudioSystemEffectState: fx_set_effect_state,
 };
 
 // --- IClassFactory singleton ---
@@ -762,11 +843,17 @@ unsafe extern "system" fn cf_create_instance(
     // COM aggregation rule: when aggregated (p_unk_outer != null), caller MUST request IID_IUnknown
     // and receives the inner non-delegating IUnknown.
     if !p_unk_outer.is_null() && *riid != IID_IUNKNOWN {
+        log_lifecycle("CreateInstance: rejected non-IUnknown with outer");
         return CLASS_E_NOAGGREGATION;
     }
     let obj = NoiseDitchApoCom::new_boxed(p_unk_outer);
     let hr = NoiseDitchApoCom::nd_query_interface(obj, riid, ppv);
     NoiseDitchApoCom::nd_release(obj);
+    log_lifecycle(&format!(
+        "CreateInstance: aggregated={} hr=0x{:08X}",
+        !p_unk_outer.is_null(),
+        hr as u32
+    ));
     hr
 }
 
@@ -1137,7 +1224,7 @@ mod tests {
         }
     }
 
-    unsafe fn fx_vtbl_of(p: *mut c_void) -> *const IAudioSystemEffects2Vtbl {
-        *(p as *const *const IAudioSystemEffects2Vtbl)
+    unsafe fn fx_vtbl_of(p: *mut c_void) -> *const IAudioSystemEffects3Vtbl {
+        *(p as *const *const IAudioSystemEffects3Vtbl)
     }
 }
