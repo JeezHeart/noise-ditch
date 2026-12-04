@@ -12,8 +12,8 @@ mod imp {
         WPARAM,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        DIB_RGB_COLORS, HBITMAP,
+        CreateBitmap, CreateDIBSection, DeleteObject, GetSysColorBrush, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, COLOR_WINDOW, DIB_RGB_COLORS, HBITMAP,
     };
     use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,21 +28,28 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
-        MessageBoxW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
+        DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IsDialogMessageW,
+        IsWindowVisible, KillTimer, ShowWindow,
+        MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, MB_ICONINFORMATION, MB_OK,
         MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-        SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY,
-        WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+        SendMessageW, CW_USEDEFAULT, ICON_BIG, ICON_SMALL, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
+        TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
+        WM_SETICON, WM_TIMER, WNDCLASSW, WS_CAPTION,
+        WS_MINIMIZEBOX, WS_SYSMENU,
     };
 
     use crate::audio::{AudioSupervisor, BridgeState};
     use crate::config::DspConfig;
+    use crate::dashboard::{Dashboard, HEIGHT, THEME_COMMAND, WIDTH};
     use crate::dsp::LiveDspControl;
-    use crate::settings::{config_dir, save_settings, SavedSettings};
+    use crate::settings::{config_dir, save_settings, save_user_settings, SavedSettings};
 
     const WM_TRAYICON: u32 = WM_APP + 1;
+    const WM_SHOW_DASHBOARD: u32 = WM_APP + 2;
+    const TRAY_WINDOW_CLASS: &str = "NoiseDitchTrayClass";
     const TIMER_POLL_ID: usize = 1;
+    const TIMER_DASHBOARD_ID: usize = 2;
     const TRAY_UID: u32 = 1;
 
     // Menu command IDs
@@ -62,7 +69,7 @@ mod imp {
     const CMD_CALIBRATE: usize = 1040;
     const CMD_AUTOSTART: usize = 1050;
     const CMD_OPEN_CONFIG: usize = 1051;
-    const CMD_CALL_SETUP: usize = 1052;
+    const CMD_DASHBOARD: usize = 1052;
     const CMD_QUIT: usize = 1099;
 
     const REG_RUN_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -134,6 +141,7 @@ mod imp {
         icon_paused: HICON,
         icon_reconnecting: HICON,
         icon_registered: bool,
+        dashboard: Option<Dashboard>,
         last_icon: IconKind,
         last_tip: String,
     }
@@ -150,8 +158,18 @@ mod imp {
         cli_output: Option<String>,
         cli_dsp_override: Option<DspConfig>,
         hide_console: bool,
+        show_dashboard: bool,
     ) -> Result<(), String> {
         let Some(_guard) = acquire_single_instance() else {
+            if show_dashboard {
+                let class = to_wide(TRAY_WINDOW_CLASS);
+                unsafe {
+                    let hwnd = FindWindowW(class.as_ptr(), null());
+                    if !hwnd.is_null() && PostMessageW(hwnd, WM_SHOW_DASHBOARD, 0, 0) != 0 {
+                        return Ok(());
+                    }
+                }
+            }
             if hide_console {
                 show_already_running_notice();
             } else {
@@ -186,11 +204,12 @@ mod imp {
 
         unsafe {
             let hinstance = GetModuleHandleW(null());
-            let class_name = to_wide("NoiseDitchTrayClass");
+            let class_name = to_wide(TRAY_WINDOW_CLASS);
 
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wnd_proc),
                 hInstance: hinstance,
+                hbrBackground: GetSysColorBrush(COLOR_WINDOW),
                 lpszClassName: class_name.as_ptr(),
                 ..zeroed()
             };
@@ -201,11 +220,11 @@ mod imp {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                0,
-                0,
-                0,
-                0,
-                0,
+                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                WIDTH,
+                HEIGHT,
                 null_mut(),
                 null_mut(),
                 hinstance,
@@ -216,10 +235,14 @@ mod imp {
                 return Err("Failed to create Win32 tray message window.".to_string());
             }
 
-            // Crisp 32x32 programmatic icons (Green = Active, Amber = Paused, Red = Reconnecting)
-            let icon_active = create_status_icon(4, 113, 82);
-            let icon_paused = create_status_icon(145, 82, 0);
-            let icon_reconnecting = create_status_icon(185, 40, 49);
+            let window_icon = create_brand_icon(None);
+            let icon_active = create_brand_icon(Some((4, 113, 82)));
+            let icon_paused = create_brand_icon(Some((145, 82, 0)));
+            let icon_reconnecting = create_brand_icon(Some((185, 40, 49)));
+            if !window_icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, window_icon as isize);
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, window_icon as isize);
+            }
 
             let initial_tip = "Noise Ditch — Starting...".to_string();
             let taskbar_created = to_wide("TaskbarCreated");
@@ -235,21 +258,34 @@ mod imp {
                     icon_paused,
                     icon_reconnecting,
                     icon_registered,
+                    dashboard: None,
                     last_icon: IconKind::Reconnecting,
                     last_tip: initial_tip,
                 });
             });
 
             SetTimer(hwnd, TIMER_POLL_ID, 500, None);
+            if show_dashboard {
+                open_dashboard(hwnd);
+            }
 
             let mut msg: MSG = zeroed();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                if IsWindowVisible(hwnd) != 0 && IsDialogMessageW(hwnd, &msg) != 0 {
+                    continue;
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
             KillTimer(hwnd, TIMER_POLL_ID);
+            KillTimer(hwnd, TIMER_DASHBOARD_ID);
             remove_tray_icon(hwnd);
+            if !window_icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, 0);
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, 0);
+                DestroyIcon(window_icon);
+            }
 
             TRAY_STATE.with(|slot| {
                 if let Some(state) = slot.borrow_mut().take() {
@@ -281,11 +317,21 @@ mod imp {
             return 0;
         }
 
+        if let Some(result) = crate::dashboard::paint_message(hwnd, msg, wparam, lparam, CMD_TOGGLE_NC) {
+            return result;
+        }
+
         match msg {
+            WM_SHOW_DASHBOARD => {
+                open_dashboard(hwnd);
+                0
+            }
             WM_TRAYICON => {
                 let mouse_msg = (lparam & 0xFFFF) as u32;
-                if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
+                if mouse_msg == WM_RBUTTONUP {
                     show_context_menu(hwnd);
+                } else if mouse_msg == WM_LBUTTONUP {
+                    open_dashboard(hwnd);
                 }
                 0
             }
@@ -297,7 +343,15 @@ mod imp {
             WM_TIMER => {
                 if wparam == TIMER_POLL_ID {
                     refresh_tray_status();
+                } else if wparam == TIMER_DASHBOARD_ID {
+                    refresh_dashboard();
                 }
+                0
+            }
+            WM_CLOSE => {
+                KillTimer(hwnd, TIMER_DASHBOARD_ID);
+                crate::dashboard::clear_history();
+                ShowWindow(hwnd, SW_HIDE);
                 0
             }
             WM_DESTROY => {
@@ -323,6 +377,71 @@ mod imp {
             }
             BridgeState::Running => (IconKind::Active, "Ready. Noise cancellation is on."),
         }
+    }
+
+    fn open_dashboard(hwnd: HWND) {
+        let ready = TRAY_STATE.with(|slot| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return false;
+            };
+            let Some(state) = guard.as_mut() else {
+                return false;
+            };
+            if state.dashboard.is_none() {
+                state.dashboard = unsafe {
+                    Dashboard::new(hwnd, GetModuleHandleW(null()), CMD_TOGGLE_NC, state.settings.dashboard_dark)
+                };
+            }
+            state.dashboard.is_some()
+        });
+        unsafe {
+            if ready {
+                refresh_dashboard();
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+                SetForegroundWindow(hwnd);
+                SetTimer(hwnd, TIMER_DASHBOARD_ID, 100, None);
+            } else {
+                let title = to_wide("Noise Ditch");
+                let text = to_wide("Could not open the dashboard. Right-click the tray icon for controls.");
+                MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+            }
+        }
+    }
+
+    fn refresh_dashboard() {
+        TRAY_STATE.with(|slot| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return;
+            };
+            let Some(state) = guard.as_mut() else {
+                return;
+            };
+            let Some(dashboard) = state.dashboard.as_mut() else {
+                return;
+            };
+            let supervisor = &state.supervisor;
+            let running = supervisor.state() == BridgeState::Running;
+            let route = if running {
+                let description = supervisor.status_text();
+                match description.split_once(" -> ") {
+                    Some((mic, cable)) => (format!("Microphone: {mic}"), format!("Virtual cable: {cable}")),
+                    None => (description, String::new()),
+                }
+            } else {
+                let detail = supervisor.status_text();
+                (
+                    detail.strip_prefix("Waiting: ").unwrap_or("Waiting for the microphone and VB-CABLE.").to_string(),
+                    String::new(),
+                )
+            };
+            let levels = running.then(|| {
+                let (input, output, ..) = supervisor.metrics().load();
+                (input, output)
+            });
+            unsafe {
+                dashboard.refresh(tray_status(supervisor).1, supervisor.live_ctrl().is_bypass(), route, levels);
+            }
+        });
     }
 
     fn refresh_tray_status() {
@@ -503,7 +622,7 @@ mod imp {
 
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             append_check(menu, CMD_AUTOSTART, "Start with Windows", autostart);
-            append_item(menu, MF_STRING, CMD_CALL_SETUP, "Set Up for Calls...");
+            append_item(menu, MF_STRING, CMD_DASHBOARD, "Open Dashboard...");
             append_item(menu, MF_STRING, CMD_OPEN_CONFIG, "Open Settings Folder");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             append_item(menu, MF_STRING, CMD_QUIT, "Quit");
@@ -538,18 +657,8 @@ mod imp {
             return;
         }
 
-        if cmd_id == CMD_CALL_SETUP {
-            let title = to_wide("Noise Ditch | Set Up for Calls");
-            let body = to_wide(concat!(
-                "In Aircall or your softphone:\r\n\r\n",
-                "Microphone: CABLE Output (or Noise Ditch Microphone)\r\n",
-                "Speaker: your Jabra headset\r\n\r\n",
-                "Wait for Noise Ditch to show Ready, then make a test call. ",
-                "To restore unfiltered audio, select your Jabra as the microphone."
-            ));
-            unsafe {
-                MessageBoxW(hwnd, body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
-            }
+        if cmd_id == CMD_DASHBOARD {
+            open_dashboard(hwnd);
             return;
         }
 
@@ -580,6 +689,14 @@ mod imp {
             let mut changed = true;
 
             match cmd_id {
+                THEME_COMMAND => {
+                    state.settings.dashboard_dark = !state.settings.dashboard_dark;
+                    if let Some(dashboard) = &state.dashboard {
+                        unsafe { dashboard.set_dark(hwnd, state.settings.dashboard_dark) };
+                    }
+                    let _ = save_user_settings(&state.settings);
+                    return;
+                }
                 CMD_TOGGLE_NC => {
                     let next = !ctrl.is_bypass();
                     ctrl.set_bypass(next);
@@ -698,8 +815,8 @@ mod imp {
         nid
     }
 
-    /// Renders the supplied logo as a white mark over a status-colored background.
-    unsafe fn create_status_icon(r: u8, g: u8, b: u8) -> HICON {
+    /// Renders the Pandr mark in pink and white, with a badge for tray status.
+    unsafe fn create_brand_icon(status: Option<(u8, u8, u8)>) -> HICON {
         const SIZE: i32 = 32;
         const MARK: &[u8; (SIZE * SIZE) as usize] = include_bytes!("tray-mark.alpha");
         let bmi = BITMAPINFO {
@@ -740,6 +857,15 @@ mod imp {
                 let dist = (dx * dx + dy * dy).sqrt();
                 let idx = ((y * SIZE + x) * 4) as usize;
 
+                if let Some((r, g, b)) = status {
+                    let badge_dist = (x as f32 - 24.5).hypot(y as f32 - 24.5);
+                    if badge_dist <= 6.0 {
+                        let badge = if badge_dist <= 4.5 { [b, g, r, 255] } else { [255; 4] };
+                        pixels[idx..idx + 4].copy_from_slice(&badge);
+                        continue;
+                    }
+                }
+
                 if dist > radius + 0.5 {
                     pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
                     continue;
@@ -756,7 +882,7 @@ mod imp {
                     let mixed = (u16::from(channel) * (255 - coverage) + 255 * coverage) / 255;
                     (mixed * u16::from(alpha) / 255) as u8
                 };
-                pixels[idx..idx + 4].copy_from_slice(&[blend(b), blend(g), blend(r), alpha]);
+                pixels[idx..idx + 4].copy_from_slice(&[blend(149), blend(73), blend(207), alpha]);
             }
         }
 
@@ -856,6 +982,7 @@ pub fn run_tray_app(
     _cli_output: Option<String>,
     _cli_dsp_override: Option<crate::config::DspConfig>,
     _hide_console: bool,
+    _show_dashboard: bool,
 ) -> Result<(), String> {
     Err("System Tray mode is only supported on Windows.".to_string())
 }

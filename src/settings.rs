@@ -8,6 +8,7 @@ use crate::config::DspConfig;
 pub struct SavedSettings {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    pub dashboard_dark: bool,
     pub dsp: DspConfig,
 }
 
@@ -16,6 +17,7 @@ impl Default for SavedSettings {
         Self {
             input_device: None,
             output_device: None,
+            dashboard_dark: true,
             dsp: DspConfig::default(),
         }
     }
@@ -72,11 +74,15 @@ pub fn load_apo_settings() -> SavedSettings {
     SavedSettings::default()
 }
 
-pub fn save_settings(settings: &SavedSettings) -> Result<(), String> {
+pub fn save_user_settings(settings: &SavedSettings) -> Result<(), String> {
     let dir = config_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create config dir '{}': {e}", dir.display()))?;
-    save_to_path(&settings_path(), settings)?;
+    save_to_path(&settings_path(), settings)
+}
+
+pub fn save_settings(settings: &SavedSettings) -> Result<(), String> {
+    save_user_settings(settings)?;
 
     // Also mirror settings into C:\ProgramData\NoiseDitch\settings.ini if writable
     // so the Windows APO running inside audiodg.exe picks up tray changes automatically.
@@ -106,6 +112,7 @@ pub fn load_from_path(path: &Path) -> Result<SavedSettings, String> {
         match key {
             "input_device" if !val.is_empty() => s.input_device = Some(val.to_string()),
             "output_device" if !val.is_empty() => s.output_device = Some(val.to_string()),
+            "dashboard_dark" => s.dashboard_dark = val == "true",
             "bypass" => {
                 if let Ok(b) = val.parse::<bool>() {
                     s.dsp.bypass = b;
@@ -163,6 +170,7 @@ pub fn save_to_path(path: &Path, s: &SavedSettings) -> Result<(), String> {
         "# Noise Ditch — Persistent Settings\n\
          input_device={}\n\
          output_device={}\n\
+         dashboard_dark={}\n\
          bypass={}\n\
          gate_enabled={}\n\
          suppression_strength={:.2}\n\
@@ -174,6 +182,7 @@ pub fn save_to_path(path: &Path, s: &SavedSettings) -> Result<(), String> {
          makeup_gain_db={:.1}\n",
         s.input_device.as_deref().unwrap_or(""),
         s.output_device.as_deref().unwrap_or(""),
+        s.dashboard_dark,
         s.dsp.bypass,
         s.dsp.gate_enabled,
         s.dsp.suppression_strength,

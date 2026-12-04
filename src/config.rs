@@ -70,6 +70,7 @@ pub enum Command {
         output: Option<String>,
         dsp_override: Option<DspConfig>,
         hide_console: bool,
+        show_dashboard: bool,
     },
     RunLive {
         input: Option<String>,
@@ -89,7 +90,8 @@ USAGE:
   noise-ditch [OPTIONS]
 
 MODES:
-  --tray                        Run in the Windows System Tray (default when double-clicked)
+  --tray                        Run in the Windows System Tray
+  --dashboard                   Open the Windows dashboard (default when double-clicked)
   --cli                         Force console mode even when launched from Explorer
   --list                        List available Windows audio input/output devices
   --calibrate [SEC]             Measure room/chatter floor on mic (default 3s) and suggest threshold
@@ -125,6 +127,7 @@ pub fn parse_args(launched_from_explorer: bool) -> Result<Command, String> {
 
     let mut list_devices = false;
     let mut force_tray = false;
+    let mut show_dashboard = false;
     let mut force_cli = false;
     let mut dsp_touched = false;
     let mut calibrate_only = false;
@@ -145,6 +148,7 @@ pub fn parse_args(launched_from_explorer: bool) -> Result<Command, String> {
             "-h" | "--help" => return Ok(Command::Help),
             "--list" => list_devices = true,
             "--tray" => force_tray = true,
+            "--dashboard" => show_dashboard = true,
             "--cli" => force_cli = true,
             "--calibrate" => {
                 calibrate_only = true;
@@ -247,12 +251,14 @@ pub fn parse_args(launched_from_explorer: bool) -> Result<Command, String> {
             Err("Both --wav-in and --wav-out must be provided together.".to_string())
         }
         (None, None) => {
-            if force_tray || (no_args && !force_cli && launched_from_explorer) {
+            let show_dashboard = show_dashboard || (no_args && !force_cli && launched_from_explorer);
+            if force_tray || show_dashboard {
                 Ok(Command::RunTray {
                     input,
                     output,
                     dsp_override: if dsp_touched { Some(dsp) } else { None },
                     hide_console: true,
+                    show_dashboard,
                 })
             } else {
                 Ok(Command::RunLive {
