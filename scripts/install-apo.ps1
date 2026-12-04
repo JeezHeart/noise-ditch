@@ -43,11 +43,13 @@ $BackupFile = Join-Path $ProgramDataDir "apo-backup.json"
 $SettingsFile = Join-Path $ProgramDataDir "settings.ini"
 
 $ApoClsid = "{7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}"
-$PkeySfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"
-$PkeySfxModes = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13"
-$PkeyDisableSysFx = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+$PkeySfxClsid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"       # PKEY_FX_StreamEffectClsid
+$PkeySfxModes = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},5"       # PKEY_SFX_ProcessingModes_Supported_For_Streaming
+$PkeyDisableSysFx = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"   # PKEY_AudioEndpoint_Disable_SysFx
 $PkeyDeviceDesc = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"
 $PkeyIfaceName = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"
+$PkeyUsbContainerName = "{b3f8fa53-0004-438e-9003-51a46e139bfc},26" # Intel SST USB offload friendly name
+$PkeyBtFriendlyName = "{026e516e-b814-414b-83cd-856d6fef4822},2"    # Bluetooth / standard adapter friendly name
 
 $SupportedModes = @(
     "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}", # AUDIO_SIGNALPROCESSINGMODE_DEFAULT
@@ -180,9 +182,13 @@ foreach ($ep in $captureItems) {
     $props = Get-ItemProperty -Path $propsPath -ErrorAction SilentlyContinue
     $desc = $props.$PkeyDeviceDesc
     $iface = $props.$PkeyIfaceName
-    $fullName = "$desc ($iface)"
+    $usbName = $props.$PkeyUsbContainerName
+    $btName = $props.$PkeyBtFriendlyName
+    $displayAdapter = if ($usbName) { $usbName } elseif ($btName) { $btName } else { $iface }
+    $fullName = "$desc ($displayAdapter)"
+    $searchBlob = "$desc $iface $usbName $btName"
 
-    if ($fullName -like "*$DeviceName*") {
+    if ($searchBlob -like "*$DeviceName*") {
         $matched += [PSCustomObject]@{
             Guid     = $ep.PSChildName
             FullName = $fullName
