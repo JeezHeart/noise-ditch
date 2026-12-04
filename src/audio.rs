@@ -796,6 +796,13 @@ fn pick_best_input_config(device: &Device) -> Result<SupportedStreamConfig, Stri
 }
 
 fn select_input_device(host: &cpal::Host, filter: Option<&str>) -> Result<Device, String> {
+    let is_cable_input = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        name.contains("vb-audio virtual cable")
+            || name.starts_with("cable output")
+            || name.starts_with("noise ditch microphone")
+    };
+
     if let Some(substr) = filter {
         let needle = substr.to_lowercase();
         let devices = host
@@ -804,6 +811,9 @@ fn select_input_device(host: &cpal::Host, filter: Option<&str>) -> Result<Device
         for dev in devices {
             if let Ok(name) = dev.name() {
                 if name.to_lowercase().contains(&needle) {
+                    if is_cable_input(&name) {
+                        return Err("VB-CABLE is the virtual output. Select your headset as the input.".to_string());
+                    }
                     return Ok(dev);
                 }
             }
@@ -816,15 +826,23 @@ fn select_input_device(host: &cpal::Host, filter: Option<&str>) -> Result<Device
     if let Ok(devices) = host.input_devices() {
         for dev in devices {
             if let Ok(name) = dev.name() {
-                if name.to_lowercase().contains("jabra") {
+                if name.to_lowercase().contains("jabra") && !is_cable_input(&name) {
                     return Ok(dev);
                 }
             }
         }
     }
 
-    host.default_input_device()
-        .ok_or_else(|| "No default input microphone found.".to_string())
+    let default = host
+        .default_input_device()
+        .ok_or_else(|| "No default input microphone found.".to_string())?;
+    let name = default
+        .name()
+        .map_err(|err| format!("Could not identify the default microphone: {err}"))?;
+    if is_cable_input(&name) {
+        return Err("Connect your headset or set a physical microphone as the Windows default input.".to_string());
+    }
+    Ok(default)
 }
 
 fn select_output_device(host: &cpal::Host, filter: Option<&str>) -> Result<Device, String> {

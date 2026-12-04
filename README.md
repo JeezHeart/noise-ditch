@@ -6,6 +6,8 @@ Lightweight, CPU-only, open-source noise cancellation software built in pure Rus
 
 Noise Ditch sends cleaned microphone audio to your softphone through VB-CABLE. It runs on the CPU and needs no Python or Electron runtime.
 
+**Pilot status:** The dashboard and audio route have been exercised locally with a laptop microphone and VB-CABLE. Clean installation and a Jabra test call in Aircall are still pending on a company workstation.
+
 ---
 
 ## System Requirements
@@ -67,12 +69,14 @@ The [release checklist](docs/DELIVERABLES.md#3-handoff--deployment-checklist-for
 3. Position the boom mic **~2 cm from the corner of your mouth** so your voice is much louder than neighboring agents.
 
 ### 3. Run Noise Ditch
-Open **Noise Ditch** from Start and leave it running during calls.
+Open **Noise Ditch** from Start to see the dashboard. Leave the app running during calls.
 - Runs silently in the **Windows System Tray** (notification area near the clock) with no black console window:
-  - **Green:** Ready. Noise cancellation is on.
-  - **Amber:** Calibrating or paused. When paused, microphone audio passes through unfiltered.
-  - **Red:** Connecting or audio offline. Check your headset and VB-CABLE if red persists.
-- Click the tray logo for **Set Up for Calls**, noise cancellation, Near-Field Voice Gate, strength and gate presets, room calibration, **Start with Windows**, or **Quit**.
+  - **Green badge:** Ready. Noise cancellation is on.
+  - **Amber badge:** Calibrating or paused. When paused, microphone audio passes through unfiltered.
+  - **Red badge:** Connecting or audio offline. Check your headset and VB-CABLE if red persists.
+- Click the tray logo to open the dashboard. **Overview** shows noise cancellation status, a pause/resume control, and separate input and output cards with the current level and the last five seconds of audio activity. **Audio Setup** shows the active microphone and virtual cable on separate rows, plus which devices to select in Aircall.
+- Light and dark mode are available from the button at the top right. New installations default to dark, and Noise Ditch remembers your choice.
+- Right-click the tray logo for quick controls, strength and gate presets, room calibration, **Start with Windows**, and **Quit**. Closing the dashboard returns Noise Ditch to the tray so it can keep processing the call.
 - If the logo is missing, check **Show hidden icons** near the clock. Noise Ditch attempts to restore its icon when Windows recreates the taskbar.
 - Settings are automatically saved to `%APPDATA%\NoiseDitch\settings.ini`, and a single-instance guard prevents accidentally launching duplicate copies.
 
@@ -108,7 +112,8 @@ Right-click the tray icon and choose **Quit**. To uninstall, turn off **Start wi
 
 | Flag | Default | Purpose |
 | :--- | :--- | :--- |
-| `--tray` | auto on double-click | Run in the Windows System Tray with auto-reconnect & persistent settings |
+| `--tray` | off | Start Noise Ditch in the tray with the dashboard closed |
+| `--dashboard` | auto on double-click | Open the dashboard, or bring it forward if Noise Ditch is already running |
 | `--cli` | auto in terminal | Force console mode even if launched from Windows Explorer |
 | `--list` | — | List Windows WASAPI input/output devices and supported sample rates |
 | `--calibrate [SEC]` | `3` | Measure ambient floor (stay silent) and suggest a `--threshold` value |
@@ -179,6 +184,7 @@ With [Inno Setup 6.7.3 or later](https://jrsoftware.org/inno-setup/downloads) an
 The output is `target\installer\NoiseDitchSetup.exe`. Pass `-RustTarget x86_64-pc-windows-msvc` if you build with MSVC. The installer bundles the vendor package for offline use and opens the vendor's interactive driver setup when needed. It packages the tray app and leaves APO deployment separate.
 
 ## Troubleshooting
+- **Audio offline when VB-CABLE is the Windows default input**: Plug in the Jabra or select a physical microphone in **Settings → System → Sound → Input**. Keep **CABLE Output** selected as the microphone inside Aircall. Noise Ditch rejects VB-CABLE as its own input to prevent an audio loop.
 - **Mic shows `IN -80.0 dB` even when speaking**: Check the physical red **Mute** button on the Jabra Evolve 20 MS inline USB controller, and verify **Windows Settings → Privacy & security → Microphone** allows desktop apps.
 - **Voice sounds slightly muffled / robotic**:
   - Run `--list` and check if the Jabra mic is locked at `8000 Hz`. Unplug/replug the Jabra USB and set **16000 Hz** or **48000 Hz** in Sound → Recording → Properties → Advanced.

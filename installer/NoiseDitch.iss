@@ -23,7 +23,7 @@ Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#CableZip}"; DestName: "VBCABLE_Driver_Pack46.zip"; Flags: dontcopy
 
 [Icons]
-Name: "{commonprograms}\Noise Ditch"; Filename: "{app}\noise-ditch.exe"; Parameters: "--tray"
+Name: "{commonprograms}\Noise Ditch"; Filename: "{app}\noise-ditch.exe"; Parameters: "--dashboard"
 
 [Code]
 var

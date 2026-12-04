@@ -66,6 +66,7 @@ flowchart LR
 | `src/resample.rs` | Zero-overhead passthrough (when `in_rate == out_rate`) or 4-point Catmull-Rom streaming resampler with cascaded 4th-order Butterworth anti-aliasing / anti-imaging filter | DSP Worker thread / Offline WAV |
 | `src/settings.rs` | Zero-dependency INI persistence (`%APPDATA%\NoiseDitch\settings.ini`) | Main / Tray UI thread |
 | `src/tray.rs` | Native Win32 System Tray (`Shell_NotifyIconW`, GDI programmatic status icons, context menu, `HKCU\...\Run` autostart, `Local\` single-instance mutex) | Win32 UI message loop thread |
+| `src/dashboard.rs` | Native status window, device rows, theme switch, and live charts fed by the existing audio metrics | Win32 UI message loop thread |
 | `src/wav.rs` | Offline WAV reader/writer (`hound`) + Real-Time Factor (RTF) CPU benchmark | Main thread |
 | `src/lib.rs` | Shared library crate exporting `config`, `dsp`, `resample`, and `settings` for both `noise-ditch.exe` and `noise_ditch_apo.dll` | Shared library |
 | `apo/src/lib.rs` | Pure-Rust COM Windows Capture APO (`DllMain`, `DllGetClassObject`, `DllRegisterServer`, `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, `IAudioSystemEffects2`) | `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) |
@@ -172,8 +173,9 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 ## 8. Evolution Architecture (Phase 2 & Phase 3)
 
 ### Phase 2 (Implemented) — Native Windows System Tray App (`noise-ditch.exe`, Zero Electron/GPU)
-- Win32 tray icons composite a bundled 32×32 logo mask over the current status color. The tray polls audio status every 500 ms and refreshes registration on the `TaskbarCreated` notification or after a failed registration.
-- The tray tooltip and menu share status text. **Set Up for Calls** gives the agent the softphone device choices and the fallback to the physical microphone.
+- Win32 icons composite the bundled logo over Pandr pink. The tray adds a green, amber, or red status badge. It polls audio status every 500 ms and refreshes registration on the `TaskbarCreated` notification or after a failed registration.
+- The tray tooltip, menu, and native dashboard share status text. While open, the dashboard samples the existing input and output levels every 100 ms and keeps 50 samples per chart in memory. The charts clear when the bridge goes offline or the window closes. The dashboard uses the tray's noise cancellation action and saves its light or dark preference per user. Closing it keeps the audio bridge running.
+- Windows Start opens the dashboard via `--dashboard`; autostart uses tray-only mode. The microphone picker rejects VB-CABLE even when it is the Windows default or selected by name, preventing the app from receiving its own output as input.
 - Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
 - Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
 

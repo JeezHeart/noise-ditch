@@ -57,14 +57,15 @@ The developer laptop builds the installer. IT and a designated agent verify it o
 - [ ] **IT:** On a representative Windows x64 workstation without VB-CABLE, install `NoiseDitchSetup.exe` and restart. Open Noise Ditch from Start as the agent and confirm the tray icon turns green. If driver setup is canceled, rerun setup and verify recovery.
 - [ ] **Agent and listener:** Make an internal Aircall test call. Set the Aircall microphone to **CABLE Output** (or **Noise Ditch Microphone**) and the speaker to **Jabra**. Repeat the same phrases with the tray app in bypass and with noise cancellation active. Include normal floor chatter, keyboard noise, and pauses. Confirm reduced background noise, clear speech starts and endings, and no audible dropouts. If the company has an evaluation copy of its current alternative, compare it using the same headset and conditions.
 - [ ] **Agent and IT:** Verify USB reconnect and, if enabled for the rollout, **Start with Windows** after signing back in. During a test call, verify rollback by switching Aircall's microphone back to **Jabra** and confirming raw mic audio works. To remove the app, turn off its startup option, quit the tray app, and uninstall Noise Ditch.
-- [ ] **IT:** On the pilot PC, confirm the new tray logo and **Set Up for Calls** menu. Restart Windows Explorer outside of a call and confirm the icon returns without relaunching Noise Ditch.
+- [ ] **IT:** On the pilot PC, confirm the tray logo, dashboard, and separate device rows. Switch between light and dark mode and check that the choice survives app restart. Restart Windows Explorer outside of a call and confirm the tray icon returns.
 - [ ] **IT:** On a PC with VB-CABLE already installed, confirm setup skips the driver, upgrades keep app settings, and uninstall leaves VB-CABLE available.
 - [ ] **Senior developer and IT:** Record the installer version, Windows version, headset, pass/fail results, and any issues. Confirm the [VB-Audio distribution terms](https://vb-audio.com/Services/licensing.htm) for the rollout. Approve a small agent pilot before expanding deployment.
 - [x] Built the standalone `noise-ditch.exe` for Windows x64.
 - [x] Compiled the initial `NoiseDitchSetup.exe` with the tray app and the official base VB-CABLE Pack 46 ZIP. That build detected both endpoints on a PC with VB-CABLE already installed.
-- [x] Built the updated Windows app with the tray logo, call setup guide, and taskbar icon recovery.
+- [x] Built the dashboard preview with the Pandr-styled cards, live charts, light/dark mode, and the branded tray and window icons.
+- [x] Observed live input and output charts on the developer laptop using its built-in microphone and VB-CABLE. Also confirmed that the app reports offline when VB-CABLE is configured as its input. This was a local routing check without Aircall.
 
-Build a fresh installer from the review branch before piloting the tray changes. The initial 0.3.0 handoff ZIP predates them. Build instructions are in the [README](../README.md#build-the-tray-installer).
+Use an installer built from the dashboard update for the pilot. The earlier 0.3.0 handoff ZIP contains the older tray build. Build instructions are in the [README](../README.md#build-the-tray-installer).
 
 ---
 

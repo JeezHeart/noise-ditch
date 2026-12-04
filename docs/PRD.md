@@ -28,6 +28,7 @@ BPO operations face three recurring audio pain points:
 - Capture microphone audio via Windows WASAPI, automatically detect Jabra headsets, and send cleaned audio to VB-CABLE. The softphone selects `CABLE Output` as its microphone. Noise Ditch must never fall back to physical speakers.
 - Detect active VB-CABLE endpoints during setup and open the vendor installer when the cable is missing.
 - Process supported input rates of 8, 16, 44.1, and 48 kHz through the 48 kHz internal DSP.
+- Reject VB-CABLE as the app's microphone even when Windows selects it as the default. Show an offline status with instructions to connect or select a physical microphone.
 - Direct microphone processing through the Windows APO remains experimental.
 
 ### FR-2: BPO-Tuned Noise Cancellation Pipeline
@@ -42,7 +43,8 @@ BPO operations face three recurring audio pain points:
 ### FR-4: Native Windows System Tray UI (Phase 2)
 - Launch directly into the **Windows System Tray** when double-clicked from Explorer (or via `--tray`) with no lingering console window.
 - Display the Noise Ditch logo and a text status (**Green** = Ready, **Amber** = Paused/Calibrating, **Red** = Connecting/Offline).
-- Restore the icon after Windows recreates the taskbar. Give agents microphone and speaker instructions through **Set Up for Calls**.
+- Restore the icon after Windows recreates the taskbar. Give agents the current status, noise cancellation toggle, current input and output levels, and five seconds of recent levels in the dashboard.
+- Show the microphone and virtual cable on separate rows, along with the devices to select in Aircall. Provide light and dark modes with a saved per-user preference and respect Windows High Contrast colors.
 - Allow instant, lock-free live adjustments without restarting audio streams:
   - Toggle Noise Cancellation (ON / Bypass)
   - Toggle Near-Field BPO Gate (ON / OFF)

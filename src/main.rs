@@ -1,5 +1,7 @@
 mod audio;
 mod config;
+#[cfg(windows)]
+mod dashboard;
 mod dsp;
 mod resample;
 mod settings;
@@ -50,9 +52,10 @@ fn main() {
             output,
             dsp_override,
             hide_console,
+            show_dashboard,
         } => {
             let saved = settings::load_settings();
-            tray::run_tray_app(saved, input, output, dsp_override, hide_console)
+            tray::run_tray_app(saved, input, output, dsp_override, hide_console, show_dashboard)
         }
         Command::RunLive {
             input,
