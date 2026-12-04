@@ -68,7 +68,7 @@ BPO operations face three recurring audio pain points:
 | **CPU Usage** | < 2% of a single core on standard x86_64 office CPUs (measured: ~0.64%) |
 | **GPU Usage** | 0% (no GPU required) |
 | **RAM Usage** | < 32 MB at runtime |
-| **Binary Size** | < 3 MB single standalone Windows `.exe` |
+| **Binary Size** | < 3 MB single standalone Windows `.exe` (measured: **1.78 MB** with native Win32 Tray UI) |
 | **Added Latency** | < 60 ms end-to-end (20 ms DSP + 25 ms jitter buffer + ~10 ms OS packet) |
 | **Shift Stability** | 8–12 hours continuous operation with zero memory leaks and bounded clock drift (≤ 70 ms) |
 | **Zero Agent Runtime Deps** | Runs on clean Windows 10/11 64-bit PCs with VB-Cable installed (no Python, .NET, Electron, or VC++ redistributable) |
@@ -88,3 +88,9 @@ BPO operations face three recurring audio pain points:
 2. CPU utilization remains under 2% single-core during active calls with `0` steady-state audio dropouts (`xrun:0/0`).
 3. Unplugging and replugging the USB headset recovers audio automatically within ~2–3 seconds without agent intervention.
 4. All automated unit and integration tests pass with zero compiler warnings.
+
+---
+
+## 8. Governance & Related Documentation
+- **Branch Protection (`main`)**: All collaborator changes must go through a Pull Request into `main` with **at least 2 approving reviews** (stale approvals dismissed on new pushes; force pushes blocked).
+- **Related Docs**: [README.md](README.md) · [SYSTEMDESIGN.md](SYSTEMDESIGN.md) · [DELIVERABLES.md](DELIVERABLES.md)

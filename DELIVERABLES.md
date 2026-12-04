@@ -50,3 +50,13 @@ This document tracks all engineering, documentation, verification, and release d
 - [x] Standalone `open-noise-blocker.exe` built and verified for Windows 10/11 64-bit.
 - [ ] *(IT Rollout)* Package `VBCABLE_Setup_x64.exe` + `open-noise-blocker.exe` into MSI/GPO script for pilot BPO floor seats.
 - [ ] *(Phase 3 Future)* Evaluate **Windows APO** or WHQL-signed **SysVAD** virtual microphone driver to eliminate VB-Cable installation.
+
+---
+
+## 4. Collaborator Workflow & PR Policy
+- **Repository**: `https://github.com/JeezHeart/noise-ditch` (default branch: `main`)
+- **Required Reviews**: **2 approving Pull Request reviews** required before merging into `main` (stale approvals are automatically dismissed when new commits are pushed; force-pushes and branch deletion are blocked).
+- **Pre-PR Checklist**:
+  1. Create a feature branch off `main` (`feat/...`, `fix/...`, `docs/...`).
+  2. Run `cargo test` (all 8+ tests passing) and `cargo build --release` (`0` warnings).
+  3. Update [README.md](README.md), [PRD.md](PRD.md), [SYSTEMDESIGN.md](SYSTEMDESIGN.md), and [DELIVERABLES.md](DELIVERABLES.md) when user-facing behavior or architecture changes.

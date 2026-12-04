@@ -143,13 +143,12 @@ In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
 ---
 
 ## Deploying on BPO Agent Workstations (Auto-Start)
-1. Install **VB-Cable** once on the PC.
-2. Copy `open-noise-blocker.exe` to `C:\Program Files\OpenNoiseBlocker\`.
-3. Add a Windows Startup shortcut (or Task Scheduler task **At log on**) targeting:
-   ```text
-   "C:\Program Files\OpenNoiseBlocker\open-noise-blocker.exe" --threshold -32 --floor -48 --hold 200
-   ```
-4. Configure the agent's softphone mic to **`CABLE Output (VB-Audio Virtual Cable)`**.
+- **Single PC**: Right-click the System Tray icon and check **Start with Windows** (writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\OpenNoiseBlocker` with `--tray`).
+- **IT / Fleet Rollout (GPO / Startup Script)**:
+  1. Install **VB-Cable** (`VBCABLE_Driver_Pack46.zip`) once on the PC.
+  2. Copy `open-noise-blocker.exe` (`1.78 MB`) to `C:\Program Files\OpenNoiseBlocker\`.
+  3. Add a Windows Startup shortcut or logon task targeting `"C:\Program Files\OpenNoiseBlocker\open-noise-blocker.exe" --tray` (or pass explicit flags with `--cli` if preferred).
+  4. Configure the agent's softphone mic to **`CABLE Output (VB-Audio Virtual Cable)`**.
 
 ---
 
@@ -181,6 +180,17 @@ Output binary: `target\release\open-noise-blocker.exe`.
 - **`Access is denied` when rebuilding**: Close all running instances first (`Stop-Process -Name open-noise-blocker -Force`).
 
 ---
+
+## Contributing & Pull Request Workflow
+Branch protection is enabled on `main` (`https://github.com/JeezHeart/noise-ditch`):
+1. Branch off `main` (e.g., `git checkout -b feat/your-feature`). Direct pushes, force-pushes, and branch deletions on `main` are disabled for collaborators.
+2. Make targeted changes and verify locally with zero warnings:
+   ```powershell
+   cargo test
+   cargo build --release
+   ```
+3. Update relevant documentation (`README.md`, `PRD.md`, `SYSTEMDESIGN.md`, `DELIVERABLES.md`) if behavior, architecture, or CLI flags change.
+4. Open a Pull Request targeting `main`. **2 approving reviews are required** before merge, and stale approvals are automatically dismissed when new commits are pushed.
 
 ## Documentation
 - **[PRD.md](PRD.md)** — Product Requirements Document (personas, functional & non-functional requirements, scope, success criteria).

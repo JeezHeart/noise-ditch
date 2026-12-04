@@ -164,10 +164,10 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 
 ## 8. Evolution Architecture (Phase 2 & Phase 3)
 
-### Phase 2 — Native Windows System Tray App (Zero Electron/GPU)
-- Replace the console window with a lightweight Win32 tray icon (`tray-icon` + minimal native popup/settings window or `egui` software renderer) compiled into the same `< 3 MB` single `.exe`.
-- Persist per-agent settings (`threshold`, `strength`, `floor`, selected devices) in `%APPDATA%\OpenNoiseBlocker\config.toml`.
-- Add one-click **Enable / Bypass**, **Recalibrate**, **Auto-Start with Windows** (`HKCU\...\Run`), and **Single-Instance Mutex** (`CreateMutexW`) so agents can never accidentally launch two copies.
+### Phase 2 (Implemented) — Native Windows System Tray App (Zero Electron/GPU)
+- Pure Win32 tray icon (`Shell_NotifyIconW` + GDI programmatic 32×32 status icons in `src/tray.rs`) compiled into the same **1.78 MB** standalone `.exe`.
+- Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\OpenNoiseBlocker\settings.ini` (`src/settings.rs`).
+- Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run`), and a `Local\OpenNoiseBlocker_SingleInstance` Win32 mutex preventing duplicate copies.
 
 ### Phase 3 — Eliminating the VB-Cable Dependency
 Two clean enterprise paths exist once DSP quality is validated across the BPO floor:
@@ -219,7 +219,12 @@ Two clean enterprise paths exist once DSP quality is validated across the BPO fl
 | **Target Headset** | **Jabra Evolve 20 MS** (USB) | Close-talking boom-mic call-center headset |
 | **Compatible Softphones** | **Microsoft Teams, Genesys Cloud, Five9, Avaya, Zoom, Discord** | Any Windows app that lets you choose `CABLE Output` as its microphone |
 
-### Planned Stack Additions (Future Phases)
-- **Phase 2 (System Tray UI)**: Native Win32 tray icon (`tray-icon` + `muda` or lightweight `windows-sys` menu), TOML/JSON user config persistence, single-instance Win32 mutex (`CreateMutexW`).
+### Planned Stack Additions (Phase 3)
 - **Phase 3 (Zero-VB-Cable)**: Either a native **Windows Audio Processing Object (APO)** COM DLL attached to the Jabra endpoint, or a **Microsoft WDK SysVAD** virtual microphone driver (C/C++) with WHQL attestation signing.
+
+---
+
+## 10. Repository Governance & Related Docs
+- **Protected Branch (`main`)**: Requires Pull Requests with **2 approving reviews** and dismisses stale approvals on new commits (`cargo test` and `cargo build --release` must pass with 0 warnings before review).
+- **Related Docs**: [README.md](README.md) · [PRD.md](PRD.md) · [DELIVERABLES.md](DELIVERABLES.md)
 
