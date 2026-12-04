@@ -28,7 +28,7 @@ flowchart LR
         MIC["Jabra Evolve 20 MS\n(Boom Mic, WASAPI)"]
     end
 
-    subgraph App["open-noise-blocker.exe (User-Mode Native Rust)"]
+    subgraph App["noise-ditch.exe (User-Mode Native Rust)"]
         CAP["WASAPI Capture Callback\n(Any rate/ch -> Mono f32)"]
         RB1["Lock-Free SPSC RingBuf\n(in_rb, ~200 ms cap)"]
         subgraph Worker["Dedicated DSP Worker Thread"]
@@ -64,7 +64,7 @@ flowchart LR
 | `src/audio.rs` | WASAPI device enumeration, best sample-rate negotiation, Jabra/Virtual-Cable auto-detection, 3-second calibration, `AudioSupervisor` with USB hot-plug auto-reconnect, lock-free SPSC bridge, optional terminal meter | Main thread + Supervisor + OS Audio Callbacks + DSP Worker |
 | `src/dsp.rs` | Real-time 4-stage mono DSP pipeline (`BiquadHighPass`, `nnnoiseless::DenoiseState`, `NearFieldGate`, `soft_limit`) + lock-free `LiveDspControl` atomics | DSP Worker thread / Offline WAV |
 | `src/resample.rs` | Zero-overhead passthrough (when `in_rate == out_rate`) or 4-point Catmull-Rom streaming resampler with cascaded 4th-order Butterworth anti-aliasing / anti-imaging filter | DSP Worker thread / Offline WAV |
-| `src/settings.rs` | Zero-dependency INI persistence (`%APPDATA%\OpenNoiseBlocker\settings.ini`) | Main / Tray UI thread |
+| `src/settings.rs` | Zero-dependency INI persistence (`%APPDATA%\NoiseDitch\settings.ini`) | Main / Tray UI thread |
 | `src/tray.rs` | Native Win32 System Tray (`Shell_NotifyIconW`, GDI programmatic status icons, context menu, `HKCU\...\Run` autostart, `Local\` single-instance mutex) | Win32 UI message loop thread |
 | `src/wav.rs` | Offline WAV reader/writer (`hound`) + Real-Time Factor (RTF) CPU benchmark | Main thread |
 | `src/lib.rs` | Shared library crate exporting `config`, `dsp`, `resample`, and `settings` for both `noise-ditch.exe` and `noise_ditch_apo.dll` | Shared library |
@@ -73,6 +73,7 @@ flowchart LR
 | `apo/src/registry.rs` | Self-registration (`regsvr32`) for `HKCR\CLSID` and `HKLM\...\AudioProcessingObjects` | Installer / `regsvr32` |
 | `scripts/install-apo.ps1` | 1-click APO installer (copies DLL, grants `LOCAL SERVICE` RX, registers COM, backs up & patches Jabra `FxProperties`, restarts `audiosrv`) | Admin PowerShell |
 | `scripts/uninstall-apo.ps1` | Clean APO uninstaller (restores `FxProperties` backup, unregisters DLL, restarts `audiosrv`) | Admin PowerShell |
+| `installer/NoiseDitch.iss` | Packages the tray EXE and base VB-CABLE ZIP. Runs the EXE's endpoint probe before launching the vendor setup when needed. | Inno Setup |
 
 ---
 
@@ -171,15 +172,18 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 ## 8. Evolution Architecture (Phase 2 & Phase 3)
 
 ### Phase 2 (Implemented) — Native Windows System Tray App (`noise-ditch.exe`, Zero Electron/GPU)
-- Pure Win32 tray icon (`Shell_NotifyIconW` + GDI programmatic 32×32 status icons in `src/tray.rs`) compiled into the same **1.78 MB** standalone `noise-ditch.exe`.
+- Win32 tray icons composite a bundled 32×32 logo mask over the current status color. The tray polls audio status every 500 ms and refreshes registration on the `TaskbarCreated` notification or after a failed registration.
+- The tray tooltip and menu share status text. **Set Up for Calls** gives the agent the softphone device choices and the fallback to the physical microphone.
 - Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
 - Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
 
-### Phase 3 (Implemented) — Pure-Rust Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)
-- Eliminates VB-Cable completely with **$0 signing/licensing cost** and **zero reboot**.
+### Phase 3 (Experimental) — Pure-Rust Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)
+
+The tray installer ships the VB-CABLE path. Windows 11 Intel SST endpoints have shown APO activation error `0x80040154`. Use the APO install and rollback scripts only for engineering checks on an isolated Windows machine.
+- The intended audio path processes the capture endpoint directly, without a virtual cable.
 - Implemented as a panic-free (`catch_unwind`), zero-allocation Rust `cdylib` COM DLL (`CLSID {7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) implementing `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`, `IAudioProcessingObjectRT`, and `IAudioSystemEffects2`.
 - Runs in-place inside `audiodg.exe` (`NT AUTHORITY\LOCAL SERVICE`) at **~20 ms algorithmic latency** with no dual-clock drift, loading shared settings from `C:\ProgramData\NoiseDitch\settings.ini` (automatically mirrored by `noise-ditch.exe` when saving tray settings).
-- Deployed via 1-click `scripts/install-apo.ps1` (supports standard USB Audio, **Intel Smart Sound Technology USB offload `,26`**, and Bluetooth headsets; writes `PKEY_FX_StreamEffectClsid` + `PKEY_SFX_ProcessingModes_Supported_For_Streaming`, enables `SysFx`, backs up `FxProperties` to `C:\ProgramData\NoiseDitch\apo-backup.json`, and restarts `audiosrv`) and cleanly reversible via `scripts/uninstall-apo.ps1`.
+- In the lab, `scripts/install-apo.ps1` backs up endpoint `FxProperties` to `C:\ProgramData\NoiseDitch\apo-backup.json`, sets the capture effects, and restarts Windows Audio. Use `scripts/uninstall-apo.ps1` to roll back.
 - Verified via PE inspection (`objdump -p`): exports `DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`, `DllUnregisterServer` and imports **only built-in Windows OS DLLs** (zero MinGW/VC++ runtime dependencies).
 - **Operational Risks & Mitigations**:
   - *Audio engine stability*: Zero heap allocations in `APOProcess` + `catch_unwind` prevents panics from crashing `audiodg.exe`.

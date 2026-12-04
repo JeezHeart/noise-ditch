@@ -11,6 +11,18 @@ use std::process;
 use config::Command;
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-vb-cable")) {
+        // Installer contract: 0 ready, 1 absent, 2 enumeration failed, 3 only one endpoint.
+        let status = match audio::vb_cable_endpoints() {
+            Ok((true, true)) => 0,
+            Ok((false, false)) => 1,
+            Err(_) => 2,
+            Ok(_) => 3,
+        };
+        process::exit(status);
+    }
+
     let cmd = match config::parse_args(tray::launched_from_explorer()) {
         Ok(c) => c,
         Err(err) => {

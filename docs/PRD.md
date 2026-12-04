@@ -24,10 +24,11 @@ BPO operations face three recurring audio pain points:
 
 ## 4. Functional Requirements
 
-### FR-1: Real-Time Audio Capture & Zero-VB-Cable Windows APO Routing
-- **Primary Mode (Windows APO — Phase 3A)**: Attach `noise_ditch_apo.dll` directly onto the **Jabra Evolve 20 MS** capture endpoint via `scripts/install-apo.ps1` (Equalizer APO style) for 1-click installation, zero VB-Cable dependency, zero reboot, and $0 signing/licensing cost.
-- **Alternative Mode (WASAPI + Virtual Cable — Phase 1–2)**: Capture microphone audio via **Windows WASAPI** with automatic detection of **Jabra** headsets and route cleaned audio to a virtual microphone sink (`Noise Ditch` / `CABLE Input`), never falling back to physical speakers.
-- Automatically handle and resample `8 / 16 / 44.1 / 48 kHz` → `48 kHz` internal DSP → output rate cleanly in both modes.
+### FR-1: Real-Time Audio Capture and Virtual Microphone Routing
+- Capture microphone audio via Windows WASAPI, automatically detect Jabra headsets, and send cleaned audio to VB-CABLE. The softphone selects `CABLE Output` as its microphone. Noise Ditch must never fall back to physical speakers.
+- Detect active VB-CABLE endpoints during setup and open the vendor installer when the cable is missing.
+- Process supported input rates of 8, 16, 44.1, and 48 kHz through the 48 kHz internal DSP.
+- Direct microphone processing through the Windows APO remains experimental.
 
 ### FR-2: BPO-Tuned Noise Cancellation Pipeline
 - **High-Pass Filter (`85 Hz`)**: Remove AC hum, desk bumps, and boom-mic breath plosives.
@@ -40,7 +41,8 @@ BPO operations face three recurring audio pain points:
 
 ### FR-4: Native Windows System Tray UI (Phase 2)
 - Launch directly into the **Windows System Tray** when double-clicked from Explorer (or via `--tray`) with no lingering console window.
-- Display live color-coded tray icon status (**Green** = Active, **Amber** = Paused/Calibrating, **Red** = Reconnecting).
+- Display the Noise Ditch logo and a text status (**Green** = Ready, **Amber** = Paused/Calibrating, **Red** = Connecting/Offline).
+- Restore the icon after Windows recreates the taskbar. Give agents microphone and speaker instructions through **Set Up for Calls**.
 - Allow instant, lock-free live adjustments without restarting audio streams:
   - Toggle Noise Cancellation (ON / Bypass)
   - Toggle Near-Field BPO Gate (ON / OFF)
@@ -51,8 +53,8 @@ BPO operations face three recurring audio pain points:
 
 ### FR-5: Shift Resilience & Single-Instance Safety
 - **USB Hot-Plug Auto-Reconnect**: Automatically detect headset disconnection and reconnect seamlessly when plugged back in.
-- **Single-Instance Guard**: Prevent duplicate copies from feeding the virtual cable simultaneously via a per-session Windows mutex (`Local\OpenNoiseBlocker_SingleInstance`).
-- **Persistent Settings**: Automatically load and save preferences in `%APPDATA%\OpenNoiseBlocker\settings.ini`.
+- **Single-Instance Guard**: Prevent duplicate copies from feeding the virtual cable simultaneously via a per-session Windows mutex (`Local\NoiseDitch_SingleInstance`).
+- **Persistent Settings**: Automatically load and save preferences in `%APPDATA%\NoiseDitch\settings.ini`.
 
 ### FR-6: Diagnostics & Offline Benchmarking
 - `--list`: Enumerate WASAPI input/output devices and supported sample rates.

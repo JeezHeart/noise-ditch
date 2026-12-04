@@ -1,6 +1,6 @@
 #[cfg(windows)]
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::ffi::OsStr;
     use std::mem::{size_of, zeroed};
     use std::os::windows::ffi::OsStrExt;
@@ -29,7 +29,7 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
-        MessageBoxW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+        MessageBoxW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, MB_ICONINFORMATION, MB_OK,
         MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
         SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY,
@@ -62,6 +62,7 @@ mod imp {
     const CMD_CALIBRATE: usize = 1040;
     const CMD_AUTOSTART: usize = 1050;
     const CMD_OPEN_CONFIG: usize = 1051;
+    const CMD_CALL_SETUP: usize = 1052;
     const CMD_QUIT: usize = 1099;
 
     const REG_RUN_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -132,12 +133,15 @@ mod imp {
         icon_active: HICON,
         icon_paused: HICON,
         icon_reconnecting: HICON,
+        icon_registered: bool,
         last_icon: IconKind,
         last_tip: String,
     }
 
     thread_local! {
         static TRAY_STATE: RefCell<Option<TrayAppState>> = const { RefCell::new(None) };
+        static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+        static REFRESH_ICON: Cell<bool> = const { Cell::new(false) };
     }
 
     pub fn run_tray_app(
@@ -213,12 +217,14 @@ mod imp {
             }
 
             // Crisp 32x32 programmatic icons (Green = Active, Amber = Paused, Red = Reconnecting)
-            let icon_active = create_status_icon(16, 185, 129); // Emerald
-            let icon_paused = create_status_icon(245, 158, 11); // Amber
-            let icon_reconnecting = create_status_icon(239, 68, 68); // Coral Red
+            let icon_active = create_status_icon(4, 113, 82);
+            let icon_paused = create_status_icon(145, 82, 0);
+            let icon_reconnecting = create_status_icon(185, 40, 49);
 
             let initial_tip = "Noise Ditch — Starting...".to_string();
-            add_tray_icon(hwnd, icon_active, &initial_tip);
+            let taskbar_created = to_wide("TaskbarCreated");
+            TASKBAR_CREATED.set(RegisterWindowMessageW(taskbar_created.as_ptr()));
+            let icon_registered = add_tray_icon(hwnd, icon_reconnecting, &initial_tip);
 
             TRAY_STATE.with(|slot| {
                 *slot.borrow_mut() = Some(TrayAppState {
@@ -228,7 +234,8 @@ mod imp {
                     icon_active,
                     icon_paused,
                     icon_reconnecting,
-                    last_icon: IconKind::Active,
+                    icon_registered,
+                    last_icon: IconKind::Reconnecting,
                     last_tip: initial_tip,
                 });
             });
@@ -269,6 +276,11 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if msg != 0 && msg == TASKBAR_CREATED.get() {
+            REFRESH_ICON.set(true);
+            return 0;
+        }
+
         match msg {
             WM_TRAYICON => {
                 let mouse_msg = (lparam & 0xFFFF) as u32;
@@ -296,9 +308,29 @@ mod imp {
         }
     }
 
+    fn tray_status(supervisor: &AudioSupervisor) -> (IconKind, &'static str) {
+        match supervisor.state() {
+            BridgeState::Connecting => (IconKind::Reconnecting, "Connecting audio devices"),
+            BridgeState::Reconnecting => (
+                IconKind::Reconnecting,
+                "Audio offline. Check your headset and VB-CABLE.",
+            ),
+            BridgeState::Running if supervisor.is_calibrating() => {
+                (IconKind::Paused, "Calibrating. Stay quiet for 3 seconds.")
+            }
+            BridgeState::Running if supervisor.live_ctrl().is_bypass() => {
+                (IconKind::Paused, "Paused. Microphone audio is unfiltered.")
+            }
+            BridgeState::Running => (IconKind::Active, "Ready. Noise cancellation is on."),
+        }
+    }
+
     fn refresh_tray_status() {
         TRAY_STATE.with(|slot| {
-            let mut guard = slot.borrow_mut();
+            // A tray menu can run a nested Windows message loop while borrowing the state.
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return;
+            };
             let Some(state) = guard.as_mut() else {
                 return;
             };
@@ -308,45 +340,20 @@ mod imp {
                 let _ = save_settings(&state.settings);
             }
 
-            let bridge_state = state.supervisor.state();
-            let bypass = state.supervisor.live_ctrl().is_bypass();
-            let calibrating = state.supervisor.is_calibrating();
+            let (kind, status) = tray_status(&state.supervisor);
+            let tip = format!("Noise Ditch: {status}");
 
-            let (kind, tip) = if calibrating {
-                (
-                    IconKind::Paused,
-                    "Noise Ditch — Calibrating room noise (stay silent 3s)...".to_string(),
-                )
-            } else {
-                match bridge_state {
-                    BridgeState::Running if bypass => (
-                        IconKind::Paused,
-                        format!("Noise Ditch — PAUSED ({})", state.supervisor.status_text()),
-                    ),
-                    BridgeState::Running => (
-                        IconKind::Active,
-                        format!(
-                            "Noise Ditch — ACTIVE ({:.0}%, gate {:.0} dB)",
-                            state.supervisor.live_ctrl().strength() * 100.0,
-                            state.supervisor.live_ctrl().gate_open_db()
-                        ),
-                    ),
-                    BridgeState::Connecting | BridgeState::Reconnecting => (
-                        IconKind::Reconnecting,
-                        format!("Noise Ditch — {}", state.supervisor.status_text()),
-                    ),
-                }
-            };
-
-            if kind != state.last_icon || tip != state.last_tip {
+            let taskbar_recreated = REFRESH_ICON.replace(false);
+            if taskbar_recreated || !state.icon_registered || kind != state.last_icon || tip != state.last_tip {
                 let hicon = match kind {
                     IconKind::Active => state.icon_active,
                     IconKind::Paused => state.icon_paused,
                     IconKind::Reconnecting => state.icon_reconnecting,
                 };
-                unsafe {
-                    update_tray_icon(state.hwnd, hicon, &tip);
-                }
+                state.icon_registered = unsafe {
+                    update_tray_icon(state.hwnd, hicon, &tip)
+                        || add_tray_icon(state.hwnd, hicon, &tip)
+                };
                 state.last_icon = kind;
                 state.last_tip = tip;
             }
@@ -374,14 +381,11 @@ mod imp {
                 return;
             }
 
-            // Status header
-            let status_prefix = match state.supervisor.state() {
-                BridgeState::Running if nc_enabled => "Active",
-                BridgeState::Running => "Paused",
-                _ => "Waiting",
-            };
-            let header = format!("{status_prefix}: {}", state.supervisor.status_text());
-            append_item(menu, MF_STRING | MF_GRAYED, 0, &header);
+            let (kind, status) = tray_status(&state.supervisor);
+            append_item(menu, MF_STRING | MF_GRAYED, 0, status);
+            if kind == IconKind::Reconnecting {
+                append_item(menu, MF_STRING | MF_GRAYED, 0, &state.supervisor.status_text());
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
             // Core toggles
@@ -389,7 +393,7 @@ mod imp {
             append_check(
                 menu,
                 CMD_TOGGLE_GATE,
-                "Near-Field BPO Gate (Block Coworkers)",
+                "Near-Field Voice Gate",
                 gate_enabled,
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -499,6 +503,7 @@ mod imp {
 
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             append_check(menu, CMD_AUTOSTART, "Start with Windows", autostart);
+            append_item(menu, MF_STRING, CMD_CALL_SETUP, "Set Up for Calls...");
             append_item(menu, MF_STRING, CMD_OPEN_CONFIG, "Open Settings Folder");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             append_item(menu, MF_STRING, CMD_QUIT, "Quit");
@@ -519,7 +524,7 @@ mod imp {
         });
     }
 
-    fn handle_menu_command(_hwnd: HWND, cmd_id: usize) {
+    fn handle_menu_command(hwnd: HWND, cmd_id: usize) {
         if cmd_id == CMD_QUIT {
             unsafe {
                 PostQuitMessage(0);
@@ -530,6 +535,21 @@ mod imp {
         if cmd_id == CMD_AUTOSTART {
             let currently = is_autostart_enabled();
             let _ = set_autostart(!currently);
+            return;
+        }
+
+        if cmd_id == CMD_CALL_SETUP {
+            let title = to_wide("Noise Ditch | Set Up for Calls");
+            let body = to_wide(concat!(
+                "In Aircall or your softphone:\r\n\r\n",
+                "Microphone: CABLE Output (or Noise Ditch Microphone)\r\n",
+                "Speaker: your Jabra headset\r\n\r\n",
+                "Wait for Noise Ditch to show Ready, then make a test call. ",
+                "To restore unfiltered audio, select your Jabra as the microphone."
+            ));
+            unsafe {
+                MessageBoxW(hwnd, body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+            }
             return;
         }
 
@@ -644,14 +664,14 @@ mod imp {
         AppendMenuW(parent, MF_POPUP, sub as usize, wide.as_ptr());
     }
 
-    unsafe fn add_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) {
+    unsafe fn add_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) -> bool {
         let mut nid = make_nid(hwnd, hicon, tip);
-        Shell_NotifyIconW(NIM_ADD, &mut nid);
+        Shell_NotifyIconW(NIM_ADD, &mut nid) != 0
     }
 
-    unsafe fn update_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) {
+    unsafe fn update_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) -> bool {
         let mut nid = make_nid(hwnd, hicon, tip);
-        Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+        Shell_NotifyIconW(NIM_MODIFY, &mut nid) != 0
     }
 
     unsafe fn remove_tray_icon(hwnd: HWND) {
@@ -678,10 +698,10 @@ mod imp {
         nid
     }
 
-    /// Generates a crisp 32x32 colored circle tray icon with a white audio-bar glyph
-    /// using pure GDI (zero external image assets or icon crates).
+    /// Renders the supplied logo as a white mark over a status-colored background.
     unsafe fn create_status_icon(r: u8, g: u8, b: u8) -> HICON {
         const SIZE: i32 = 32;
+        const MARK: &[u8; (SIZE * SIZE) as usize] = include_bytes!("tray-mark.alpha");
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -725,31 +745,18 @@ mod imp {
                     continue;
                 }
 
-                // Simple white 3-bar equalizer / voice glyph centered inside the circle
-                let in_left_bar = (9..=11).contains(&x) && (12..=19).contains(&y);
-                let in_mid_bar = (14..=17).contains(&x) && (8..=23).contains(&y);
-                let in_right_bar = (20..=22).contains(&x) && (12..=19).contains(&y);
-                let is_glyph = in_left_bar || in_mid_bar || in_right_bar;
-
                 let alpha = if dist <= radius - 0.5 {
                     255u8
                 } else {
                     (((radius + 0.5 - dist).clamp(0.0, 1.0)) * 255.0) as u8
                 };
 
-                if is_glyph {
-                    // BGRA white
-                    pixels[idx] = 255;
-                    pixels[idx + 1] = 255;
-                    pixels[idx + 2] = 255;
-                    pixels[idx + 3] = 255;
-                } else {
-                    // BGRA status color
-                    pixels[idx] = b;
-                    pixels[idx + 1] = g;
-                    pixels[idx + 2] = r;
-                    pixels[idx + 3] = alpha;
-                }
+                let coverage = u16::from(MARK[idx / 4]);
+                let blend = |channel: u8| {
+                    let mixed = (u16::from(channel) * (255 - coverage) + 255 * coverage) / 255;
+                    (mixed * u16::from(alpha) / 255) as u8
+                };
+                pixels[idx..idx + 4].copy_from_slice(&[blend(b), blend(g), blend(r), alpha]);
             }
         }
 

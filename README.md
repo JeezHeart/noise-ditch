@@ -2,7 +2,7 @@
 
 Lightweight, CPU-only, open-source noise cancellation software built in pure Rust for call-center / BPO workstations using **Jabra Evolve 20 MS** headsets.
 
-Works like Krisp's virtual microphone workflow — **no GPU required**, **no Python/Electron runtime**, **~1.78 MB standalone `noise-ditch.exe`**, and **< 1% single-core CPU** (measured **0.64% single-core CPU** on a 48 kHz benchmark).
+Noise Ditch sends cleaned microphone audio to your softphone through VB-CABLE. It runs on the CPU and needs no Python or Electron runtime.
 
 ---
 
@@ -13,10 +13,9 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 | :--- | :--- |
 | **OS** | Windows 10 (64-bit, 1903+) or Windows 11 (64-bit) |
 | **Audio Subsystem** | Windows WASAPI / Windows Audio Engine (`audiodg.exe`) |
-| **Mode A — Windows APO (Recommended, Zero VB-Cable)** | **None** — `scripts/install-apo.ps1` attaches `noise_ditch_apo.dll` directly onto the Jabra mic (`$0`, no reboot, no virtual cable!) |
-| **Mode B — System Tray + Virtual Cable (Optional)** | [VB-Cable](https://vb-audio.com/Cable/) (`VBCABLE_Driver_Pack46.zip`) if you prefer a separate virtual mic device |
-| **Runtime Dependencies (Agent PCs)** | **None** — standalone native Rust binary/DLL; no Rust, .NET, Python, or VC++ redistributable needed |
-| **Privileges** | Administrator rights required **once** to run `scripts/install-apo.ps1` (or install VB-Cable); standard user rights afterward |
+| **Virtual microphone** | [VB-CABLE](https://vb-audio.com/Cable/), bundled with `NoiseDitchSetup.exe` |
+| **App runtime** | Standalone native Windows app |
+| **Privileges** | Administrator rights for setup and uninstall. Daily use runs with standard user rights. |
 
 ### Hardware Requirements
 | Resource | Minimum (BPO Thin/Office PC) | Recommended |
@@ -24,7 +23,6 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
 | **CPU** | Any 64-bit x86_64 dual-core CPU (Intel Celeron / Core i3 / AMD Ryzen 3+) | Intel Core i3 / i5 or AMD Ryzen 3 / 5+ |
 | **GPU** | **None required** (100% CPU-based DSP + neural denoiser) | None required |
 | **RAM** | 32 MB free RAM (app uses ~10–15 MB at runtime) | 64 MB free RAM |
-| **Disk Space** | 5 MB free (`noise_ditch_apo.dll` is `2.01 MB`; `noise-ditch.exe` is `1.78 MB`) | 10 MB free |
 | **Headset** | **Jabra Evolve 20 MS** (tested) or any USB / 3.5 mm close-talking boom-mic headset | Jabra Evolve 20 MS (USB, boom mic positioned ~2 cm from mouth corner) |
 
 ---
@@ -42,75 +40,41 @@ Works like Krisp's virtual microphone workflow — **no GPU required**, **no Pyt
    4. Soft Peak Limiter                    -> prevents clipping into VoIP softphones
          │
          ▼  Lock-free SPSC Ring Buffer (25 ms jitter cushion + clock-drift guard for 8-hour shifts)
-[CABLE Input (VB-Audio Virtual Cable)]  ->  [Softphone: Teams / Genesys / Five9 / Avaya / Zoom]
+[CABLE Input]  ->  [CABLE Output (virtual microphone)]  ->  [Softphone]
 ```
 
 ---
 
 ## How to Run (Step-by-Step)
 
-### Option 1 (Experimental / WIP — Zero VB-Cable Windows APO)
-> **Status:** Currently under active debugging on Windows 11 Intel SST laptops (`audiodg.exe` loads `noise_ditch_apo.dll` through `Initialize: OK`, then hits `0x80040154` on Intel SST endpoints). **Use Option 2 (System Tray + VB-Cable) below for production/Aircall testing today.**
+### 1. Install Noise Ditch
 
-1. Plug in your **Jabra Evolve 20 MS** headset.
-2. Open PowerShell **as Administrator** in the project folder and run:
-   ```powershell
-   .\scripts\install-apo.ps1
-   ```
-   This automatically:
-   - Installs `noise_ditch_apo.dll` to `C:\Program Files\NoiseDitch\` with `LOCAL SERVICE` permissions
-   - Creates shared config `C:\ProgramData\NoiseDitch\settings.ini`
-   - Registers the COM APO (`{7E4A9D12-5B3C-4F8A-9C1E-2D6B8A4F10E3}`) via `regsvr32`
-   - Backs up existing endpoint `FxProperties` and attaches Noise Ditch onto the Jabra mic
-   - Restarts Windows Audio (`audiosrv`) so denoising is active immediately with **zero reboot**
-3. Keep using **`Headset Microphone (Jabra EVOLVE 20 MS)`** directly in Teams / Genesys / Five9 / Avaya / Zoom!
-4. To tune settings (`suppression_strength`, `gate_open_db`, `gate_floor_db`, `bypass`), edit `C:\ProgramData\NoiseDitch\settings.ini` (takes effect on the next call/stream lock).
-5. To uninstall and restore original audio settings cleanly anytime:
-   ```powershell
-   .\scripts\uninstall-apo.ps1
-   ```
+1. Open `NoiseDitchSetup.exe` and approve the administrator prompt.
+2. If VB-Audio Setup opens, select **Install Driver**. Restart Windows after Noise Ditch Setup finishes. If you canceled driver setup, rerun Noise Ditch Setup.
+3. In **Settings → System → Sound**, confirm your Jabra headset is the Windows output device.
 
-*(If you ever plug the Jabra into a different USB port or after a major Windows feature update, simply re-run `.\scripts\install-apo.ps1`.)*
-
----
-
-### Option 2 (Recommended & Live-Verified — System Tray App + VB-Cable Virtual Mic)
-Live-verified on Windows 11 + **Jabra Evolve 20 MS** + **Aircall / Teams / Five9 / Genesys / Zoom** (`~0.64%` single-core CPU, 0% GPU, instant ON/OFF tray controls, USB hot-plug auto-reconnect).
-
-#### 1. One-Time Virtual Cable Setup & Sound Settings Branding
-1. Download **`VBCABLE_Driver_Pack46.zip`** from [vb-audio.com/Cable](https://vb-audio.com/Cable/).
-2. Extract the entire ZIP archive to a folder.
-3. Right-click **`VBCABLE_Setup_x64.exe`** → **Run as administrator** → click **Install Driver**.
-4. **Reboot Windows** when prompted.
-5. After rebooting, open **Windows Settings → System → Sound** and ensure **Output (Speakers)** is set back to **`Headset Earphone (Jabra EVOLVE 20 MS)`**.
-6. *(Optional — Show **"Noise Ditch"** in Windows System → Sound)* Open PowerShell **as Administrator** and run:
-   ```powershell
-   .\scripts\setup-sound-names.ps1
-   ```
-   This renames `CABLE Input` → **`Noise Ditch`** and `CABLE Output` → **`Noise Ditch Microphone`** in Windows Sound Settings and all VoIP softphones. *(Run with `-Restore` to revert anytime.)*
+The [release checklist](docs/DELIVERABLES.md#3-handoff--deployment-checklist-for-bpo-rollout) tracks installer verification.
 
 ### 2. One-Time Jabra Headset Setup
 1. Plug in your **Jabra Evolve 20 MS** via USB.
 2. Open **Control Panel → Sound → Recording** → double-click **`Headset Microphone (Jabra EVOLVE 20 MS)`**:
    - **Levels tab**: Set slider to **`0.0 dB`** (center tick mark; avoid `+6.0 dB` boost on noisy floors).
    - **Advanced tab**: Select the highest sample rate available (**`48000 Hz`** or **`16000 Hz`**).
-     - For **Option 1 (Windows APO)**: Keep **`Enable audio enhancements` checked** (`install-apo.ps1` enables this automatically).
-     - For **Option 2 (VB-Cable Bridge)**: Uncheck **`Enable audio enhancements`**.
+     - Uncheck **Enable audio enhancements** if Windows exposes that option.
    - Click **Apply → OK**.
 3. Position the boom mic **~2 cm from the corner of your mouth** so your voice is much louder than neighboring agents.
 
 ### 3. Run Noise Ditch
-**Option A — System Tray Mode (Recommended for daily BPO use):**
-Double-click `target\release\noise-ditch.exe` (or run `.\target\release\noise-ditch.exe --tray` from PowerShell).
+Open **Noise Ditch** from Start and leave it running during calls.
 - Runs silently in the **Windows System Tray** (notification area near the clock) with no black console window:
-  - **Green icon**: Noise cancellation **Active**
-  - **Amber icon**: **Paused / Bypass** or calibrating
-  - **Red icon**: Waiting to **auto-reconnect** (e.g. if your Jabra USB headset is unplugged)
-- **Click or right-click the tray icon** to toggle Noise Cancellation, toggle Near-Field BPO Gate, switch Strength (`70% / 85% / 100%`), change Gate Threshold / Floor, run live **Auto-Calibrate Room Floor (3s)**, toggle **Start with Windows**, or **Quit**.
+  - **Green:** Ready. Noise cancellation is on.
+  - **Amber:** Calibrating or paused. When paused, microphone audio passes through unfiltered.
+  - **Red:** Connecting or audio offline. Check your headset and VB-CABLE if red persists.
+- Click the tray logo for **Set Up for Calls**, noise cancellation, Near-Field Voice Gate, strength and gate presets, room calibration, **Start with Windows**, or **Quit**.
+- If the logo is missing, check **Show hidden icons** near the clock. Noise Ditch attempts to restore its icon when Windows recreates the taskbar.
 - Settings are automatically saved to `%APPDATA%\NoiseDitch\settings.ini`, and a single-instance guard prevents accidentally launching duplicate copies.
 
-**Option B — Terminal Mode with Live Meter (For diagnostics & tuning):**
-Open PowerShell in the project folder and run:
+**Terminal diagnostics:** Close the tray app first. From the project folder, run:
 ```powershell
 .\target\release\noise-ditch.exe --auto-calibrate --meter
 ```
@@ -127,17 +91,14 @@ IN -48.2 dB [####----------------] | OUT -80.0 dB | VAD  12% | GATE CLOSED | xru
 - **`xrun`** — Audio dropout bursts (`underruns/overruns`); should stay at `0/0`.
 
 ### 4. Connect Your Softphone
-In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
-1. Set **Microphone** to **`Noise Ditch Microphone`** (or **`CABLE Output (VB-Audio Virtual Cable)`** if you skipped the rename script).
+In **Aircall** or your softphone:
+1. Set **Microphone** to **`CABLE Output (VB-Audio Virtual Cable)`** or **`Noise Ditch Microphone`** if the device was renamed.
 2. Set **Speaker** to **`Headset Earphone (Jabra EVOLVE 20 MS)`**.
 3. Set the softphone's own built-in noise suppression to **Low** or **Off** to avoid over-processing.
 
-### 5. Stop the App
-- Right-click the System Tray icon → **Quit** (or press **`Ctrl + C`** in terminal mode).
-- Or stop any background copy from PowerShell:
-  ```powershell
-  Stop-Process -Name noise-ditch -Force
-  ```
+### 5. Stop or uninstall
+
+Right-click the tray icon and choose **Quit**. To uninstall, turn off **Start with Windows** in the tray menu first if you enabled it, quit the app, then remove **Noise Ditch** from **Installed apps**. Uninstall leaves VB-CABLE and your saved Noise Ditch settings on the PC.
 
 ---
 
@@ -178,16 +139,11 @@ In **Microsoft Teams / Genesys Cloud / Five9 / Avaya / Zoom**:
 
 ---
 
-## Deploying on BPO Agent Workstations (Auto-Start)
-- **Option 1 — Windows APO (Recommended for BPO Fleets, Zero VB-Cable & Zero Reboot)**:
-  1. Copy `target\release\noise_ditch_apo.dll` and `scripts\install-apo.ps1` to the workstation (or deploy via GPO/SCCM).
-  2. Run `.\scripts\install-apo.ps1` once as Administrator (works on both standard USB Audio desktops and Intel SST laptops).
-  3. Agents keep using **`Headset Microphone (Jabra EVOLVE 20 MS)`** directly in Teams/Five9/Genesys/Zoom — no background app or autostart entry needed!
-- **Option 2 — System Tray + VB-Cable**:
-  - **Single PC**: Right-click the System Tray icon and check **Start with Windows** (writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NoiseDitch` with `--tray`).
-  - **IT / Fleet Rollout**: Install VB-Cable (`VBCABLE_Driver_Pack46.zip`), run `scripts\setup-sound-names.ps1`, copy `noise-ditch.exe` (`1.78 MB`) to `C:\Program Files\NoiseDitch\`, and configure a logon task for `noise-ditch.exe --tray`.
+## Deploying to BPO workstations
 
----
+Use `NoiseDitchSetup.exe` for the tray app and VB-CABLE. For IT-managed setup, preinstall VB-CABLE and restart before running Noise Ditch Setup silently. Agents can enable **Start with Windows** from the tray once setup is complete.
+
+VB-CABLE is donationware from [VB-Audio](https://vb-audio.com/Cable/). Confirm the [VB-Audio distribution terms](https://vb-audio.com/Services/licensing.htm) for your deployment before distributing the bundled installer. For a commercial build, use an [Inno Setup commercial license](https://jrsoftware.org/isorder.php).
 
 ## Building From Source (Developers)
 
@@ -205,10 +161,20 @@ cargo build --release --workspace
 ```
 
 Output binaries:
-- `target\release\noise_ditch_apo.dll` — Windows Audio Processing Object (zero-VB-Cable mode)
+- `target\release\noise_ditch_apo.dll` — Experimental Windows Audio Processing Object for engineering builds
 - `target\release\noise-ditch.exe` — Standalone System Tray & CLI app
 
 ---
+
+### Build the tray installer
+
+With [Inno Setup 6.7.3 or later](https://jrsoftware.org/inno-setup/downloads) and the official, unchanged [base VB-CABLE Pack 46 ZIP](https://vb-audio.com/Cable/), run from the repo root:
+
+```powershell
+.\scripts\build-installer.ps1 -InnoCompiler 'C:\path\to\ISCC.exe' -CableZip 'C:\path\to\VBCABLE_Driver_Pack46.zip'
+```
+
+The output is `target\installer\NoiseDitchSetup.exe`. Pass `-RustTarget x86_64-pc-windows-msvc` if you build with MSVC. The installer bundles the vendor package for offline use and opens the vendor's interactive driver setup when needed. It packages the tray app and leaves APO deployment separate.
 
 ## Troubleshooting
 - **Mic shows `IN -80.0 dB` even when speaking**: Check the physical red **Mute** button on the Jabra Evolve 20 MS inline USB controller, and verify **Windows Settings → Privacy & security → Microphone** allows desktop apps.
@@ -241,10 +207,12 @@ noise-ditch/
 │   ├── PRD.md                  # Product Requirements Document
 │   ├── SYSTEMDESIGN.md         # Architecture, DSP math & full tech stack
 │   └── DELIVERABLES.md         # Deliverables tracker & verification evidence
+├── installer/                  # Windows tray installer definition
 ├── src/                        # Shared DSP library + System Tray & CLI app (noise-ditch.exe)
 ├── apo/                        # Pure-Rust Windows Capture APO COM DLL (noise_ditch_apo.dll)
 └── scripts/
-    ├── install-apo.ps1         # 1-click zero-VB-Cable APO installer
+    ├── build-installer.ps1     # Build NoiseDitchSetup.exe
+    ├── install-apo.ps1         # Experimental APO setup
     ├── uninstall-apo.ps1       # Clean APO uninstaller (restores FxProperties backup)
     └── setup-sound-names.ps1   # Optional VB-Cable -> "Noise Ditch" sound endpoint renamer
 ```
@@ -257,4 +225,4 @@ noise-ditch/
 ## Roadmap
 - **Phase 1 (Complete)**: Pure-Rust WASAPI bridge + RNNoise + BPO Near-Field Gate + WAV benchmark & auto-calibration.
 - **Phase 2 (Complete)**: Native Win32 System Tray UI (`noise-ditch.exe`), lock-free live DSP toggles, USB headset hot-plug auto-reconnect, persistent `settings.ini`, single-instance guard, "Start with Windows" toggle, and 1-click `Noise Ditch` Windows Sound branding script (`scripts/setup-sound-names.ps1`).
-- **Phase 3 (Complete — Recommended $0 BPO Path)**: Pure-Rust **Windows Audio Processing Object (`apo/` → `noise_ditch_apo.dll`)** + 1-click `scripts/install-apo.ps1` / `scripts/uninstall-apo.ps1` (zero VB-Cable, zero reboot, zero signing cost).
+- **Experimental APO:** Direct microphone processing is in development. See the [engineering notes](docs/SYSTEMDESIGN.md).
