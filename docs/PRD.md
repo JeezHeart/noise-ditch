@@ -41,10 +41,11 @@ BPO operations face three recurring audio pain points:
 - Provide a 3-second ambient calibration mode (`--calibrate`, `--auto-calibrate`, and one-click Tray **Auto-Calibrate Room Floor**) that measures post-HPF ambient floor (`p95 + 6 dB`) and automatically applies and saves an optimal gate threshold.
 
 ### FR-4: Native Windows System Tray UI (Phase 2)
-- Launch directly into the **Windows System Tray** when double-clicked from Explorer (or via `--tray`) with no lingering console window.
+- Open the dashboard when launched from Start or double-clicked in Explorer. Autostart and `--tray` launch it with the dashboard closed.
 - Display the Noise Ditch logo and a text status (**Green** = Ready, **Amber** = Paused/Calibrating, **Red** = Connecting/Offline).
-- Restore the icon after Windows recreates the taskbar. Give agents the current status, noise cancellation toggle, current input and output levels, and five seconds of recent levels in the dashboard.
-- Show the microphone and virtual cable on separate rows, along with the devices to select in Aircall. Provide light and dark modes with a saved per-user preference and respect Windows High Contrast colors.
+- Restore the icon after Windows recreates the taskbar. Present the call status, noise cancellation toggle, and input and output readings in Overview. Use the same −96 to 0 dBFS scale for both five-second charts. Show a dash when audio is unavailable.
+- Keep the signal route visible when the Overview cards stack. Let long device names wrap on separate rows. Audio Setup adds the microphone and speaker selections for Aircall.
+- Use bundled Montserrat, fixed-width digits in the readings, and a saved per-user light or dark preference. Respect Windows High Contrast colors.
 - Allow instant, lock-free live adjustments without restarting audio streams:
   - Toggle Noise Cancellation (ON / Bypass)
   - Toggle Near-Field BPO Gate (ON / OFF)
@@ -71,7 +72,7 @@ BPO operations face three recurring audio pain points:
 | **CPU Usage** | < 2% of a single core on standard x86_64 office CPUs (measured: ~0.64%) |
 | **GPU Usage** | 0% (no GPU required) |
 | **RAM Usage** | < 32 MB at runtime |
-| **Binary Size** | < 3 MB standalone Windows binaries (measured: `noise_ditch_apo.dll` **2.01 MB**, `noise-ditch.exe` **1.78 MB**, zero external MinGW/VC++ DLLs) |
+| **Binary Size** | < 3 MB per standalone Windows binary. The Windows x64 dashboard preview is about 2.82 MB, including both Montserrat fonts. |
 | **Added Latency** | < 60 ms end-to-end (20 ms DSP + 25 ms jitter buffer + ~10 ms OS packet) |
 | **Shift Stability** | 8–12 hours continuous operation with zero memory leaks and bounded clock drift (≤ 70 ms) |
 | **Zero Agent Runtime Deps** | Runs on clean Windows 10/11 64-bit PCs with VB-Cable installed (no Python, .NET, Electron, or VC++ redistributable) |

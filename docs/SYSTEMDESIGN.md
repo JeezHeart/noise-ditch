@@ -13,7 +13,7 @@ Call-center (BPO) floors create an unusually difficult acoustic environment for 
 | :--- | :--- | :--- |
 | **Single-Core CPU** | < 2% on standard x86_64 CPU | **~0.64%** (RTF `0.0064` @ 48 kHz) |
 | **GPU Requirement** | None (0% GPU) | **None** |
-| **Binary Footprint** | < 5 MB standalone native binaries | `noise_ditch_apo.dll` **2.01 MB** / `noise-ditch.exe` **1.78 MB** (OS system DLL imports only) |
+| **Binary Footprint** | < 5 MB standalone native binaries | The Windows x64 dashboard preview EXE is about **2.82 MB**, including two embedded Montserrat fonts. |
 | **DSP Algorithmic Latency** | ≤ 20 ms | **20 ms** (10 ms RNNoise frame + 10 ms gate lookahead) |
 | **Steady-State Heap Allocations** | Zero on audio callbacks & DSP loop | **Zero** after startup |
 | **External Runtime Dependencies** | None on agent PCs (Phase 1 uses VB-Cable) | Single `.exe` + VB-Cable |
@@ -174,7 +174,8 @@ Standard RNNoise alone cannot block a coworker speaking 1.5 m away because their
 
 ### Phase 2 (Implemented) — Native Windows System Tray App (`noise-ditch.exe`, Zero Electron/GPU)
 - Win32 icons composite the bundled logo over Pandr pink. The tray adds a green, amber, or red status badge. It polls audio status every 500 ms and refreshes registration on the `TaskbarCreated` notification or after a failed registration.
-- The tray tooltip, menu, and native dashboard share status text. While open, the dashboard samples the existing input and output levels every 100 ms and keeps 50 samples per chart in memory. The charts clear when the bridge goes offline or the window closes. The dashboard uses the tray's noise cancellation action and saves its light or dark preference per user. Closing it keeps the audio bridge running.
+- The tray tooltip, menu, and dashboard share audio status and the same noise cancellation action. While open, Overview samples the existing input and output levels every 100 ms and keeps 50 samples per trace. Both traces use −96 to 0 dBFS; they clear when audio goes offline or the dashboard closes. Closing it keeps the audio bridge running.
+- The Win32 layout puts Overview and Audio Setup in a shared branded header, stacks metric cards at narrow widths, and wraps device names in the route rows. GDI loads bundled Montserrat into the process and draws the live digits with equal advances. Light and dark mode share the layout and save the theme per user.
 - Windows Start opens the dashboard via `--dashboard`; autostart uses tray-only mode. The microphone picker rejects VB-CABLE even when it is the Windows default or selected by name, preventing the app from receiving its own output as input.
 - Persists per-agent settings (`bypass`, `gate_enabled`, `suppression_strength`, `gate_open_db`, `gate_floor_db`, selected devices) in `%APPDATA%\NoiseDitch\settings.ini` (`src/settings.rs`).
 - Live lock-free controls via `LiveDspControl` atomics (`src/dsp.rs`), USB headset hot-plug auto-reconnect via `AudioSupervisor` (`src/audio.rs`), one-click **Start with Windows** (`HKCU\...\Run\NoiseDitch`), a `Local\NoiseDitch_SingleInstance` Win32 mutex, and `scripts/setup-sound-names.ps1` to brand Windows Sound endpoints as **`Noise Ditch`** / **`Noise Ditch Microphone`**.
@@ -201,7 +202,7 @@ The tray installer ships the VB-CABLE path. Windows 11 Intel SST endpoints have 
 | :--- | :--- | :--- | :--- |
 | **Language** | **Rust** (Edition 2021) | `rustc 1.100.1` (`stable`) | Native C-level speed, memory safety without garbage collection pauses on real-time audio threads, single standalone `.exe` |
 | **Build Toolchain** | **Rustup + WinLibs MinGW-w64** | `stable-x86_64-pc-windows-gnu` + `BrechtSanders.WinLibs.POSIX.MSVCRT` (`16.2.0`) | Self-contained Windows x64 compilation without requiring the 6 GB Visual Studio C++ Build Tools (MSVC toolchain also supported) |
-| **Release Optimization** | Cargo `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true` | `1.78 MB` stripped binary | Maximizes DSP throughput (`~0.64%` single-core CPU) while keeping deployment binary tiny |
+| **Release Optimization** | Cargo `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true` | Stripped Windows x64 binary | Keeps the native app small. The earlier ~0.64% single-core figure was an offline DSP benchmark. |
 
 ### Direct Crate Dependencies (`Cargo.toml` — 6 Pure-Rust Crates)
 | Crate | Version | License | Role in Project |

@@ -21,6 +21,7 @@ SetupLogging=yes
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#CableZip}"; DestName: "VBCABLE_Driver_Pack46.zip"; Flags: dontcopy
+Source: "..\assets\fonts\montserrat\OFL.txt"; DestDir: "{app}\licenses"; DestName: "Montserrat-OFL.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{commonprograms}\Noise Ditch"; Filename: "{app}\noise-ditch.exe"; Parameters: "--dashboard"

@@ -29,19 +29,23 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IsDialogMessageW,
-        IsWindowVisible, KillTimer, ShowWindow,
+        IsIconic, IsWindowVisible, KillTimer, ShowWindow,
         MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, MB_ICONINFORMATION, MB_OK,
         MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-        SendMessageW, CW_USEDEFAULT, ICON_BIG, ICON_SMALL, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
+        SendMessageW, CW_USEDEFAULT, ICON_BIG, ICON_SMALL, MINMAXINFO, SW_HIDE, SW_RESTORE, SW_SHOW,
+        SW_SHOWNORMAL, TPM_BOTTOMALIGN,
         TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
-        WM_SETICON, WM_TIMER, WNDCLASSW, WS_CAPTION,
-        WS_MINIMIZEBOX, WS_SYSMENU,
+        WM_GETMINMAXINFO, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::audio::{AudioSupervisor, BridgeState};
     use crate::config::DspConfig;
-    use crate::dashboard::{Dashboard, HEIGHT, THEME_COMMAND, WIDTH};
+    use crate::dashboard::{
+        Dashboard, HEIGHT, MIN_HEIGHT, MIN_WIDTH, OVERVIEW_COMMAND, SETUP_COMMAND, THEME_COMMAND,
+        WIDTH,
+    };
     use crate::dsp::LiveDspControl;
     use crate::settings::{config_dir, save_settings, save_user_settings, SavedSettings};
 
@@ -220,7 +224,8 @@ mod imp {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME
+                    | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 WIDTH,
@@ -348,6 +353,23 @@ mod imp {
                 }
                 0
             }
+            WM_SIZE => {
+                TRAY_STATE.with(|slot| {
+                    if let Ok(guard) = slot.try_borrow() {
+                        if let Some(dashboard) = guard.as_ref().and_then(|state| state.dashboard.as_ref()) {
+                            dashboard.layout(hwnd);
+                        }
+                    }
+                });
+                0
+            }
+            WM_GETMINMAXINFO if lparam != 0 => {
+                let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+                let info = &mut *(lparam as *mut MINMAXINFO);
+                info.ptMinTrackSize.x = MIN_WIDTH;
+                info.ptMinTrackSize.y = MIN_HEIGHT;
+                result
+            }
             WM_CLOSE => {
                 KillTimer(hwnd, TIMER_DASHBOARD_ID);
                 crate::dashboard::clear_history();
@@ -397,7 +419,7 @@ mod imp {
         unsafe {
             if ready {
                 refresh_dashboard();
-                ShowWindow(hwnd, SW_SHOWNORMAL);
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
                 SetForegroundWindow(hwnd);
                 SetTimer(hwnd, TIMER_DASHBOARD_ID, 100, None);
             } else {
@@ -424,14 +446,14 @@ mod imp {
             let route = if running {
                 let description = supervisor.status_text();
                 match description.split_once(" -> ") {
-                    Some((mic, cable)) => (format!("Microphone: {mic}"), format!("Virtual cable: {cable}")),
-                    None => (description, String::new()),
+                    Some((mic, cable)) => (mic.to_string(), cable.to_string()),
+                    None => (description, "Not connected".to_string()),
                 }
             } else {
                 let detail = supervisor.status_text();
                 (
                     detail.strip_prefix("Waiting: ").unwrap_or("Waiting for the microphone and VB-CABLE.").to_string(),
-                    String::new(),
+                    "Not connected".to_string(),
                 )
             };
             let levels = running.then(|| {
@@ -662,6 +684,17 @@ mod imp {
             return;
         }
 
+        if cmd_id == OVERVIEW_COMMAND || cmd_id == SETUP_COMMAND {
+            TRAY_STATE.with(|slot| {
+                if let Ok(guard) = slot.try_borrow() {
+                    if let Some(dashboard) = guard.as_ref().and_then(|state| state.dashboard.as_ref()) {
+                        unsafe { dashboard.select_page(hwnd, cmd_id == SETUP_COMMAND) };
+                    }
+                }
+            });
+            return;
+        }
+
         if cmd_id == CMD_OPEN_CONFIG {
             let dir = config_dir();
             let _ = std::fs::create_dir_all(&dir);
@@ -815,15 +848,20 @@ mod imp {
         nid
     }
 
-    /// Renders the Pandr mark in pink and white, with a badge for tray status.
+    /// Uses the banner's Pandr mark at the tray and dashboard drawing sizes.
     unsafe fn create_brand_icon(status: Option<(u8, u8, u8)>) -> HICON {
-        const SIZE: i32 = 32;
-        const MARK: &[u8; (SIZE * SIZE) as usize] = include_bytes!("tray-mark.alpha");
+        const TRAY: &[u8; 16 * 16 * 4] = include_bytes!("pandr-tray.bgra");
+        const DASHBOARD: &[u8; 40 * 40 * 4] = include_bytes!("pandr-dashboard.bgra");
+        let (size, brand): (i32, &[u8]) = if status.is_some() {
+            (16, TRAY)
+        } else {
+            (40, DASHBOARD)
+        };
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: SIZE,
-                biHeight: -SIZE, // top-down DIB
+                biWidth: size,
+                biHeight: -size, // top-down DIB
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
@@ -845,49 +883,27 @@ mod imp {
             return null_mut();
         }
 
-        let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (SIZE * SIZE * 4) as usize);
-        let cx = 15.5f32;
-        let cy = 15.5f32;
-        let radius = 14.0f32;
-
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let dx = x as f32 - cx;
-                let dy = y as f32 - cy;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let idx = ((y * SIZE + x) * 4) as usize;
-
-                if let Some((r, g, b)) = status {
-                    let badge_dist = (x as f32 - 24.5).hypot(y as f32 - 24.5);
-                    if badge_dist <= 6.0 {
-                        let badge = if badge_dist <= 4.5 { [b, g, r, 255] } else { [255; 4] };
-                        pixels[idx..idx + 4].copy_from_slice(&badge);
-                        continue;
-                    }
+        let pixels = std::slice::from_raw_parts_mut(bits_ptr.cast::<u8>(), brand.len());
+        pixels.copy_from_slice(brand);
+        if let Some((r, g, b)) = status {
+            for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+                let x = (index % size as usize) as f32;
+                let y = (index / size as usize) as f32;
+                let distance = (x - 12.5).hypot(y - 12.5);
+                let edge = (3.3 - distance).clamp(0.0, 1.0);
+                let center = (2.3 - distance).clamp(0.0, 1.0);
+                for (channel, fill) in pixel.iter_mut().zip([b, g, r, 255]) {
+                    *channel = (f32::from(*channel) * (1.0 - edge)
+                        + 255.0 * (edge - center)
+                        + f32::from(fill) * center)
+                        .round() as u8;
                 }
-
-                if dist > radius + 0.5 {
-                    pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
-                    continue;
-                }
-
-                let alpha = if dist <= radius - 0.5 {
-                    255u8
-                } else {
-                    (((radius + 0.5 - dist).clamp(0.0, 1.0)) * 255.0) as u8
-                };
-
-                let coverage = u16::from(MARK[idx / 4]);
-                let blend = |channel: u8| {
-                    let mixed = (u16::from(channel) * (255 - coverage) + 255 * coverage) / 255;
-                    (mixed * u16::from(alpha) / 255) as u8
-                };
-                pixels[idx..idx + 4].copy_from_slice(&[blend(149), blend(73), blend(207), alpha]);
             }
         }
 
-        let mask_bits = [0u8; (SIZE * SIZE / 8) as usize];
-        let hbm_mask: HBITMAP = CreateBitmap(SIZE, SIZE, 1, 1, mask_bits.as_ptr() as *const _);
+        // Monochrome bitmap rows are padded to a 16-bit boundary.
+        let mask_bits = [0u8; 40 * 6];
+        let hbm_mask: HBITMAP = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr().cast());
 
         let info = ICONINFO {
             fIcon: 1,
